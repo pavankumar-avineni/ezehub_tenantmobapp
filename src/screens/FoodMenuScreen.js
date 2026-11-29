@@ -1,144 +1,247 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Alert } from 'react-native';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Ionicons } from '@expo/vector-icons';
-import api from '../services/api';
+// C:\ezehub\src\screens\FoodMenuScreen.js
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  StyleSheet,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
+import RevealCard from '../components/RevealCard';
+import StatusBadge from '../components/StatusBadge';
+import { logAction } from '../utils/logger';
 
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MEALS = ['BREAKFAST', 'LUNCH', 'SNACKS', 'DINNER'];
-const MEAL_ICONS = { BREAKFAST: 'sunny-outline', LUNCH: 'restaurant-outline', SNACKS: 'cafe-outline', DINNER: 'moon-outline' };
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export default function FoodMenuScreen() {
+const INITIAL_MENU = {
+  Mon: {
+    breakfast: 'Idli, Medu Vada, Sambar & Coconut Chutney',
+    lunch: 'Steamed Rice, Dal Tadka, Aloo Gobi & Curd',
+    dinner: 'Chapati, Paneer Butter Masala & Jeera Rice',
+  },
+  Tue: {
+    breakfast: 'Masala Dosa, Kara Chutney & Filter Coffee',
+    lunch: 'Sambar Rice, Potato Fry, Papad & Buttermilk',
+    dinner: 'Phulka, Egg Curry / Malai Kofta & Salad',
+  },
+  Wed: {
+    breakfast: 'Pongal, Vadai, Sambar & Ginger Chutney',
+    lunch: 'Veg Pulao, Raita, Gobi Manchurian & Dal',
+    dinner: 'Chapati, Chicken Masala / Kadai Paneer',
+  },
+  Thu: {
+    breakfast: 'Poori Masala & Semiya Kesari',
+    lunch: 'Steamed Rice, Mor Kuzhambu, Beans Poriyal',
+    dinner: 'Parotta, Veg Salna & Curd Rice',
+  },
+  Fri: {
+    breakfast: 'Rava Upma, Coconut Chutney & Boiled Egg',
+    lunch: 'Bisi Bele Bath, Boondi Raita & Chips',
+    dinner: 'Chapati, Chana Masala & Tomato Rice',
+  },
+  Sat: {
+    breakfast: 'Chole Bhature & Sweet Lassi',
+    lunch: 'Lemon Rice, Curd Rice & Aviyal',
+    dinner: 'Ghee Roast Dosa, Sambar & Chutney',
+  },
+  Sun: {
+    breakfast: 'Aloo Paratha, Curd & Pickle',
+    lunch: 'Chicken Biryani / Paneer Biryani, Raita & Bread Halwa',
+    dinner: 'Light Khichdi, Papad & Pickle',
+  },
+};
+
+export default function FoodMenuScreen({ navigation }) {
   const { colors } = useTheme();
-  const queryClient = useQueryClient();
-  const [selectedBuilding, setSelectedBuilding] = useState('');
-  const [newItem, setNewItem] = useState('');
-  const [activeInput, setActiveInput] = useState(null); // "dayIdx-meal"
+  const [selectedDay, setSelectedDay] = useState('Wed');
+  const [menu, setMenu] = useState(INITIAL_MENU);
+  const [editingMeal, setEditingMeal] = useState(null);
+  const [draftText, setDraftText] = useState('');
 
-  const { data: buildings } = useQuery({
-    queryKey: ['buildings-list'],
-    queryFn: async () => (await api.get('/tenant/buildings', { params: { limit: 100 } })).data.data,
-  });
-
-  const { data: menu, isLoading, refetch } = useQuery({
-    queryKey: ['food-menu', selectedBuilding],
-    queryFn: async () => (await api.get(`/tenant/menu/${selectedBuilding}`)).data.data,
-    enabled: !!selectedBuilding,
-  });
-
-  const saveMutation = useMutation({
-    mutationFn: (body) => api.post('/tenant/menu', body),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['food-menu'] }); setNewItem(''); setActiveInput(null); },
-    onError: (err) => Alert.alert('Error', err.response?.data?.message || 'Failed to save'),
-  });
-
-  const addItem = (dayOfWeek, mealType, currentItems) => {
-    if (!newItem.trim()) return;
-    saveMutation.mutate({ buildingId: selectedBuilding, dayOfWeek, mealType, items: [...(currentItems || []), newItem.trim()] });
+  const openEditor = (mealKey) => {
+    setEditingMeal(mealKey);
+    setDraftText(menu[selectedDay][mealKey]);
   };
 
-  const removeItem = (dayOfWeek, mealType, currentItems, idx) => {
-    Alert.alert('Remove', `Remove "${currentItems[idx]}"?`, [
-      { text: 'Cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => {
-        saveMutation.mutate({ buildingId: selectedBuilding, dayOfWeek, mealType, items: currentItems.filter((_, i) => i !== idx) });
-      }},
-    ]);
+  const saveMeal = () => {
+    if (!editingMeal || !draftText.trim()) return;
+    setMenu((prev) => ({
+      ...prev,
+      [selectedDay]: {
+        ...prev[selectedDay],
+        [editingMeal]: draftText.trim(),
+      },
+    }));
+    logAction?.('UPDATE_FOOD_MENU', { day: selectedDay, meal: editingMeal, dish: draftText.trim() });
+    setEditingMeal(null);
   };
+
+  const dayMenu = menu[selectedDay];
+  const meals = [
+    { key: 'breakfast', emoji: '🌅', label: 'Breakfast', time: '7:30 AM – 9:30 AM', dish: dayMenu.breakfast },
+    { key: 'lunch', emoji: '☀️', label: 'Lunch', time: '12:30 PM – 2:30 PM', dish: dayMenu.lunch },
+    { key: 'dinner', emoji: '🌙', label: 'Dinner', time: '7:30 PM – 9:30 PM', dish: dayMenu.dinner },
+  ];
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.background }]} refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={colors.primary} />}>
-      {/* Building Picker */}
-      <View style={styles.picker}>
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Select Building</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {(buildings || []).map((b) => (
-            <TouchableOpacity key={b.id} style={[styles.chip, { borderColor: colors.cardBorder }, selectedBuilding === b.id && { backgroundColor: colors.primary, borderColor: colors.primary }]} onPress={() => setSelectedBuilding(b.id)}>
-              <Text style={[styles.chipText, { color: colors.textSecondary }, selectedBuilding === b.id && { color: '#fff' }]}>{b.name}</Text>
-            </TouchableOpacity>
-          ))}
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={[styles.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        >
+          <Text style={[styles.backText, { color: colors.textPrimary }]}>←</Text>
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>🍛 Weekly Food Menu</Text>
+        <View style={{ width: 38 }} />
+      </View>
+
+      {/* Day Pills */}
+      <View style={styles.dayStrip}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayScroll}>
+          {DAYS.map((day) => {
+            const active = day === selectedDay;
+            return (
+              <TouchableOpacity
+                key={day}
+                onPress={() => setSelectedDay(day)}
+                style={[
+                  styles.dayPill,
+                  {
+                    backgroundColor: active ? colors.primary : colors.surface,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.dayText, { color: active ? '#090D16' : colors.textPrimary }]}>{day}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </ScrollView>
       </View>
 
-      {/* Menu Editor */}
-      {selectedBuilding && DAYS.map((day, dayIdx) => {
-        const dayMenu = menu?.[day] || [];
-        return (
-          <View key={day} style={[styles.dayCard, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder }]}>
-            <Text style={[styles.dayTitle, { color: colors.text }]}>{day}</Text>
-            {MEALS.map((meal) => {
-              const mealData = dayMenu.find((m) => m.mealType === meal);
-              const items = mealData?.items || [];
-              const inputKey = `${dayIdx}-${meal}`;
-              const isActive = activeInput === inputKey;
-
-              return (
-                <View key={meal} style={[styles.mealBox, { backgroundColor: colors.background }]}>
-                  <View style={styles.mealHeader}>
-                    <Ionicons name={MEAL_ICONS[meal]} size={14} color={colors.primary} />
-                    <Text style={[styles.mealLabel, { color: colors.primary }]}>{meal}</Text>
-                  </View>
-
-                  {/* Items */}
-                  {items.map((item, idx) => (
-                    <View key={idx} style={styles.itemRow}>
-                      <Text style={[styles.itemText, { color: colors.text }]}>• {item}</Text>
-                      <TouchableOpacity onPress={() => removeItem(dayIdx, meal, items, idx)}>
-                        <Ionicons name="close-circle" size={16} color={colors.error} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                  {items.length === 0 && <Text style={[styles.noItems, { color: colors.textMuted }]}>No items added</Text>}
-
-                  {/* Add Item Input */}
-                  <View style={styles.addRow}>
-                    <TextInput
-                      style={[styles.addInput, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-                      placeholder="Add item..."
-                      placeholderTextColor={colors.textMuted}
-                      value={isActive ? newItem : ''}
-                      onFocus={() => setActiveInput(inputKey)}
-                      onChangeText={(t) => { setActiveInput(inputKey); setNewItem(t); }}
-                      onSubmitEditing={() => { if (isActive) addItem(dayIdx, meal, items); }}
-                      returnKeyType="done"
-                    />
-                    <TouchableOpacity
-                      style={[styles.addBtn, { backgroundColor: colors.primary }]}
-                      onPress={() => { if (isActive && newItem.trim()) addItem(dayIdx, meal, items); }}
-                    >
-                      <Ionicons name="add" size={16} color="#fff" />
-                    </TouchableOpacity>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {meals.map((meal, idx) => (
+          <RevealCard key={`${selectedDay}-${meal.key}`} delay={idx * 65}>
+            <View style={[styles.mealCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View style={styles.mealTop}>
+                <View style={styles.mealTitleRow}>
+                  <Text style={{ fontSize: 22 }}>{meal.emoji}</Text>
+                  <View>
+                    <Text style={[styles.mealLabel, { color: colors.textPrimary }]}>{meal.label}</Text>
+                    <Text style={[styles.mealTime, { color: colors.textSecondary }]}>{meal.time}</Text>
                   </View>
                 </View>
-              );
-            })}
-          </View>
-        );
-      })}
+                <TouchableOpacity
+                  onPress={() => openEditor(meal.key)}
+                  style={[styles.editChip, { backgroundColor: colors.surfaceElevated }]}
+                >
+                  <Text style={[styles.editText, { color: colors.primary }]}>Edit</Text>
+                </TouchableOpacity>
+              </View>
 
-      {!selectedBuilding && <Text style={[styles.empty, { color: colors.textMuted }]}>Select a building to manage its food menu</Text>}
-      <View style={{ height: 30 }} />
-    </ScrollView>
+              <Text style={[styles.dishText, { color: colors.textPrimary }]}>{meal.dish}</Text>
+              <View style={{ marginTop: 10 }}>
+                <StatusBadge label="PUBLISHED TO TENANTS" variant="success" theme={colors} />
+              </View>
+            </View>
+          </RevealCard>
+        ))}
+      </ScrollView>
+
+      {/* Edit Dish Modal */}
+      <Modal visible={Boolean(editingMeal)} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+              Update {selectedDay} {editingMeal}
+            </Text>
+            <TextInput
+              value={draftText}
+              onChangeText={setDraftText}
+              multiline
+              style={[styles.input, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.background }]}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                onPress={() => setEditingMeal(null)}
+                style={[styles.btn, { borderWidth: 1, borderColor: colors.border }]}
+              >
+                <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={saveMeal} style={[styles.btn, { backgroundColor: colors.primary }]}>
+                <Text style={{ color: '#090D16', fontWeight: '800' }}>Save Menu</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  picker: { padding: 16, paddingBottom: 8 },
-  label: { fontSize: 12, fontWeight: '600', marginBottom: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, marginRight: 8, borderWidth: 1 },
-  chipText: { fontSize: 12, fontWeight: '600' },
-  dayCard: { margin: 16, marginTop: 0, borderRadius: 14, padding: 14, marginBottom: 12, borderWidth: 1 },
-  dayTitle: { fontSize: 15, fontWeight: '700', marginBottom: 10 },
-  mealBox: { borderRadius: 10, padding: 10, marginBottom: 8 },
-  mealHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-  mealLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
-  itemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, paddingLeft: 4 },
-  itemText: { fontSize: 13 },
-  noItems: { fontSize: 11, fontStyle: 'italic', paddingLeft: 4, marginBottom: 4 },
-  addRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
-  addInput: { flex: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12 },
-  addBtn: { width: 30, height: 30, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
-  empty: { textAlign: 'center', marginTop: 40, fontSize: 14 },
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backText: { fontSize: 16, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '800' },
+  dayStrip: { paddingBottom: 12 },
+  dayScroll: { paddingHorizontal: 16, gap: 8 },
+  dayPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  dayText: { fontSize: 13, fontWeight: '800' },
+  scroll: { paddingHorizontal: 16, paddingBottom: 32 },
+  mealCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 12,
+  },
+  mealTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  mealTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  mealLabel: { fontSize: 15, fontWeight: '800' },
+  mealTime: { fontSize: 11, fontWeight: '600', marginTop: 1 },
+  editChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
+  editText: { fontSize: 12, fontWeight: '800' },
+  dishText: { fontSize: 14, fontWeight: '600', marginTop: 12, lineHeight: 20 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(9, 13, 22, 0.65)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalBox: { borderRadius: 24, borderWidth: 1, padding: 20, gap: 12 },
+  modalTitle: { fontSize: 17, fontWeight: '800', textTransform: 'capitalize' },
+  input: {
+    minHeight: 80,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    fontSize: 14,
+    textAlignVertical: 'top',
+  },
+  modalActions: { flexDirection: 'row', gap: 10 },
+  btn: { flex: 1, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
 });

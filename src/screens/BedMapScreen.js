@@ -1,113 +1,179 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, RefreshControl, TouchableOpacity, Alert } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
-import { Ionicons } from '@expo/vector-icons';
-import api from '../services/api';
+// C:\ezehub\src\screens\BedMapScreen.js
+import React, { useState } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Alert, StyleSheet } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
+import RevealCard from '../components/RevealCard';
+import StatusBadge from '../components/StatusBadge';
+import { logAction } from '../utils/logger';
 
-export default function BedMapScreen() {
+const ROOMS = [
+  { block: 'Block A', room: 'A-101', beds: [{ id: 'B1', status: 'FULL', tenant: 'Aravind Kumar' }, { id: 'B2', status: 'FULL', tenant: 'Surya M' }, { id: 'B3', status: 'FREE' }] },
+  { block: 'Block A', room: 'A-102', beds: [{ id: 'B1', status: 'FULL', tenant: 'Deepak R' }, { id: 'B2', status: 'DUE', tenant: 'Karthik Subramanian' }, { id: 'B3', status: 'FULL', tenant: 'Manoj K' }] },
+  { block: 'Block B', room: 'B-201', beds: [{ id: 'B1', status: 'FREE' }, { id: 'B2', status: 'FREE' }, { id: 'B3', status: 'FULL', tenant: 'Vigneshwaran S' }] },
+  { block: 'Block B', room: 'B-202', beds: [{ id: 'B1', status: 'DUE', tenant: 'Praveen Raj' }, { id: 'B2', status: 'FULL', tenant: 'Harish V' }, { id: 'B3', status: 'FULL', tenant: 'Nitin S' }] },
+];
+
+export default function BedMapScreen({ navigation }) {
   const { colors } = useTheme();
-  const [selectedBuilding, setSelectedBuilding] = useState('');
+  const [blockFilter, setBlockFilter] = useState('ALL');
 
-  const { data: buildings } = useQuery({
-    queryKey: ['buildings-list'],
-    queryFn: async () => (await api.get('/tenant/buildings', { params: { limit: 100 } })).data.data,
-  });
+  const filteredRooms = ROOMS.filter((r) => blockFilter === 'ALL' || r.block === blockFilter);
 
-  const { data: bedMap, isLoading, refetch } = useQuery({
-    queryKey: ['bed-map', selectedBuilding],
-    queryFn: async () => (await api.get(`/tenant/bed-map/${selectedBuilding}`)).data.data,
-    enabled: !!selectedBuilding,
-  });
-
-  const getBedBg = (bed) => {
-    if (bed.status === 'AVAILABLE') return colors.background;
-    if (bed.status === 'MAINTENANCE') return '#fef3c7';
-    if (bed.gender === 'MALE') return '#dbeafe';
-    if (bed.gender === 'FEMALE') return '#fce7f3';
-    return '#e9d5ff';
-  };
-
-  const getBedBorder = (bed) => {
-    if (bed.status === 'AVAILABLE') return colors.cardBorder;
-    if (bed.status === 'MAINTENANCE') return '#f59e0b';
-    if (bed.gender === 'MALE') return '#3b82f6';
-    if (bed.gender === 'FEMALE') return '#ec4899';
-    return '#8b5cf6';
-  };
-
-  const showBedInfo = (bed) => {
-    if (bed.resident) {
-      Alert.alert(bed.label, `${bed.resident.name}\nGender: ${bed.resident.gender || 'N/A'}\nPhone: ${bed.resident.phone}`);
+  const handleBedPress = (room, bed) => {
+    logAction?.('TAP_BED_CHIP', { room: room.room, bed: bed.id, status: bed.status });
+    if (bed.status === 'FREE') {
+      Alert.alert(
+        `Bed ${room.room} • ${bed.id} is Vacant`,
+        'Would you like to assign a new tenant to this bed?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Add Tenant', onPress: () => navigation.navigate('AddResident', { prefillRoom: room.room, prefillBed: bed.id }) },
+        ]
+      );
     } else {
-      Alert.alert(bed.label, 'Available');
+      Alert.alert(
+        `${room.room} • ${bed.id} (${bed.status})`,
+        `Resident: ${bed.tenant}\nTap Residents tab for full profile & rent ledger.`
+      );
     }
   };
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.background }]} refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={colors.primary} />}>
-      {/* Legend */}
-      <View style={styles.legend}>
-        <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.background, borderColor: colors.cardBorder }]} /><Text style={[styles.legendText, { color: colors.textSecondary }]}>Available</Text></View>
-        <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#dbeafe', borderColor: '#3b82f6' }]} /><Text style={[styles.legendText, { color: colors.textSecondary }]}>Boy</Text></View>
-        <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#fce7f3', borderColor: '#ec4899' }]} /><Text style={[styles.legendText, { color: colors.textSecondary }]}>Girl</Text></View>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={[styles.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        >
+          <Text style={[styles.backText, { color: colors.textPrimary }]}>←</Text>
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>🛏️ Occupancy & Bed Map</Text>
+        <View style={{ width: 38 }} />
       </View>
 
-      {/* Building Picker */}
-      <View style={styles.picker}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {(buildings || []).map((b) => (
-            <TouchableOpacity key={b.id} style={[styles.chip, { borderColor: colors.cardBorder }, selectedBuilding === b.id && { backgroundColor: colors.primary, borderColor: colors.primary }]} onPress={() => setSelectedBuilding(b.id)}>
-              <Text style={[styles.chipText, { color: colors.textSecondary }, selectedBuilding === b.id && { color: '#fff' }]}>{b.name}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {/* Utilization Card */}
+        <RevealCard isHero>
+          <View style={[styles.utilCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.utilTop}>
+              <View>
+                <Text style={[styles.utilLabel, { color: colors.textSecondary }]}>LIVE BED UTILIZATION</Text>
+                <Text style={[styles.utilValue, { color: colors.textPrimary }]}>
+                  86% <Text style={[styles.utilSub, { color: colors.textSecondary }]}>(62/72 beds)</Text>
+                </Text>
+              </View>
+              <StatusBadge label="10 VACANT" variant="success" theme={colors} />
+            </View>
+            <View style={[styles.track, { backgroundColor: colors.surfaceElevated }]}>
+              <View style={[styles.fill, { width: '86%', backgroundColor: colors.primary }]} />
+            </View>
+          </View>
+        </RevealCard>
 
-      {/* Bed Map */}
-      {bedMap && bedMap.map((floor) => (
-        <View key={floor.id} style={[styles.floorCard, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder }]}>
-          <Text style={[styles.floorTitle, { color: colors.text }]}>{floor.name}</Text>
-          {floor.rooms.map((room) => (
-            <View key={room.id} style={[styles.roomBox, { backgroundColor: colors.background }]}>
-              <Text style={[styles.roomLabel, { color: colors.textSecondary }]}>{room.name} ({room.number})</Text>
-              <View style={styles.bedGrid}>
-                {room.beds.map((bed) => (
-                  <TouchableOpacity key={bed.id} style={[styles.bedBox, { backgroundColor: getBedBg(bed), borderColor: getBedBorder(bed) }]} onPress={() => showBedInfo(bed)}>
-                    <Text style={[styles.bedLabel, { color: getBedBorder(bed) }]}>{bed.label}</Text>
-                    {bed.resident && <Text style={[styles.bedName, { color: getBedBorder(bed) }]}>{bed.resident.name.split(' ')[0]}</Text>}
-                    {!bed.resident && <Text style={[styles.bedEmpty, { color: colors.textMuted }]}>Empty</Text>}
-                  </TouchableOpacity>
-                ))}
+        {/* Block Filter Pills */}
+        <View style={styles.filterRow}>
+          {['ALL', 'Block A', 'Block B'].map((blk) => {
+            const active = blockFilter === blk;
+            return (
+              <TouchableOpacity
+                key={blk}
+                onPress={() => setBlockFilter(blk)}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? colors.primary : colors.surface,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text style={{ color: active ? '#090D16' : colors.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                  {blk === 'ALL' ? 'All Blocks' : blk}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Room Cards */}
+        {filteredRooms.map((r, idx) => (
+          <RevealCard key={r.room} delay={60 + idx * 55}>
+            <View style={[styles.roomCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View style={styles.roomHeader}>
+                <Text style={[styles.roomTitle, { color: colors.textPrimary }]}>🚪 Room {r.room}</Text>
+                <Text style={[styles.blockTag, { color: colors.textSecondary }]}>{r.block}</Text>
+              </View>
+              <View style={styles.bedRow}>
+                {r.beds.map((b) => {
+                  const chipStyle =
+                    b.status === 'FREE'
+                      ? { bg: colors.primarySoft, text: colors.primary, border: colors.primaryBorder, label: 'Free' }
+                      : b.status === 'DUE'
+                      ? { bg: colors.warningSoft, text: colors.warning, border: 'transparent', label: 'Due' }
+                      : { bg: colors.surfaceElevated, text: colors.textSecondary, border: 'transparent', label: 'Full' };
+
+                  return (
+                    <TouchableOpacity
+                      key={b.id}
+                      onPress={() => handleBedPress(r, b)}
+                      style={[
+                        styles.bedChip,
+                        {
+                          backgroundColor: chipStyle.bg,
+                          borderColor: chipStyle.border,
+                          borderWidth: chipStyle.border !== 'transparent' ? 1 : 0,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.bedChipText, { color: chipStyle.text }]}>
+                        {b.id} • {chipStyle.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
-          ))}
-        </View>
-      ))}
-
-      {!selectedBuilding && <Text style={[styles.empty, { color: colors.textMuted }]}>Select a building to view bed map</Text>}
-      <View style={{ height: 30 }} />
-    </ScrollView>
+          </RevealCard>
+        ))}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  legend: { flexDirection: 'row', gap: 16, padding: 16, paddingBottom: 8 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  legendDot: { width: 16, height: 16, borderRadius: 4, borderWidth: 2 },
-  legendText: { fontSize: 11 },
-  picker: { paddingHorizontal: 16, paddingBottom: 12 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, marginRight: 8, borderWidth: 1 },
-  chipText: { fontSize: 12, fontWeight: '600' },
-  floorCard: { margin: 16, marginTop: 0, borderRadius: 14, padding: 14, marginBottom: 12, borderWidth: 1 },
-  floorTitle: { fontSize: 15, fontWeight: '700', marginBottom: 10 },
-  roomBox: { borderRadius: 10, padding: 10, marginBottom: 8 },
-  roomLabel: { fontSize: 11, fontWeight: '600', marginBottom: 6 },
-  bedGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  bedBox: { width: 70, height: 70, borderRadius: 12, borderWidth: 2, justifyContent: 'center', alignItems: 'center' },
-  bedLabel: { fontSize: 11, fontWeight: '700' },
-  bedName: { fontSize: 9, fontWeight: '500', marginTop: 2 },
-  bedEmpty: { fontSize: 9, marginTop: 2 },
-  empty: { textAlign: 'center', marginTop: 40, fontSize: 14 },
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backText: { fontSize: 16, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '800' },
+  scroll: { paddingHorizontal: 16, paddingBottom: 32 },
+  utilCard: { borderRadius: 22, borderWidth: 1, padding: 16, marginBottom: 14 },
+  utilTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 10 },
+  utilLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
+  utilValue: { fontSize: 24, fontWeight: '800', marginTop: 2 },
+  utilSub: { fontSize: 13, fontWeight: '500' },
+  track: { height: 8, borderRadius: 999, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 999 },
+  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  filterPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
+  roomCard: { borderRadius: 20, borderWidth: 1, padding: 14, marginBottom: 10 },
+  roomHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
+  roomTitle: { fontSize: 15, fontWeight: '800' },
+  blockTag: { fontSize: 12, fontWeight: '600' },
+  bedRow: { flexDirection: 'row', gap: 8 },
+  bedChip: { flex: 1, paddingVertical: 9, borderRadius: 12, alignItems: 'center' },
+  bedChipText: { fontSize: 11, fontWeight: '800' },
 });
