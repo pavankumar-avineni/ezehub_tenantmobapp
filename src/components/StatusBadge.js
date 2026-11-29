@@ -24,7 +24,11 @@ const STATUS_MAP = {
   OCCUPIED: 'neutral',
 };
 
-export default function StatusBadge({ label, variant, theme = LIGHT_THEME }) {
+// Accepts either `label` (display text) or `status` (a backend enum such as CHECKED_OUT).
+// Exported both as default and named because screens import it both ways.
+export function StatusBadge({ label, status, variant, theme = LIGHT_THEME }) {
+  if (!label && status) label = String(status).replace(/_/g, ' ');
+  if (!label) return null;
   const normalized = (label || '').toUpperCase().replace(/\s+/g, '_');
   const resolvedVariant = variant || STATUS_MAP[normalized] || 'neutral';
 
@@ -52,6 +56,8 @@ export default function StatusBadge({ label, variant, theme = LIGHT_THEME }) {
     </View>
   );
 }
+
+export default StatusBadge;
 
 const styles = StyleSheet.create({
   badge: {

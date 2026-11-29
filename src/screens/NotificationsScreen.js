@@ -25,18 +25,24 @@ export default function NotificationsScreen() {
     
   });
 
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    queryClient.invalidateQueries({ queryKey: ['notifications-unread'] });
+  };
+
   const markReadMutation = useMutation({
     mutationFn: (id) => api.put(`/tenant/notifications/${id}/read`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: invalidate,
   });
 
   const markAllReadMutation = useMutation({
     mutationFn: () => api.put('/tenant/notifications/read-all'),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: invalidate,
   });
 
-  const items = data || [];
-  const unreadCount = items.filter(n => !n.readAt).length;
+  // GET /tenant/notifications returns { notifications, unreadCount, pagination }.
+  const items = data?.notifications || [];
+  const unreadCount = data?.unreadCount ?? items.filter((n) => !n.readAt).length;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>

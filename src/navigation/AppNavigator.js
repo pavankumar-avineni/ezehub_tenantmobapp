@@ -26,8 +26,11 @@ import StaffScreen from '../screens/StaffScreen';
 import FinanceScreen from '../screens/FinanceScreen';
 import InventoryScreen from '../screens/InventoryScreen';
 import NotificationsScreen from '../screens/NotificationsScreen';
-import AddResidentScreen from '../screens/AddResidentScreen';
 import ResidentDetailScreen from '../screens/ResidentDetailScreen';
+import AddResidentScreen from '../screens/AddResidentScreen';
+import BuildingFormScreen from '../screens/BuildingFormScreen';
+import FloorDetailScreen from '../screens/FloorDetailScreen';
+import RoomDetailScreen from '../screens/RoomDetailScreen';
 import RentDetailScreen from '../screens/RentDetailScreen';
 import PaymentProofsScreen from '../screens/PaymentProofsScreen';
 import DocumentsScreen from '../screens/DocumentsScreen';
@@ -142,8 +145,11 @@ export function AppNavigator() {
       <Stack.Screen name="Finance" component={FinanceScreen} options={legacyHeaderOptions('Finance & P&L')} />
       <Stack.Screen name="Inventory" component={InventoryScreen} options={legacyHeaderOptions('Inventory & Assets')} />
       <Stack.Screen name="Notifications" component={NotificationsScreen} options={legacyHeaderOptions('Notifications')} />
-      <Stack.Screen name="AddResident" component={AddResidentScreen} options={legacyHeaderOptions('Add New Tenant')} />
       <Stack.Screen name="ResidentDetail" component={ResidentDetailScreen} options={legacyHeaderOptions('Resident Profile')} />
+      <Stack.Screen name="AddResident" component={AddResidentScreen} options={legacyHeaderOptions('Add Resident')} />
+      <Stack.Screen name="BuildingForm" component={BuildingFormScreen} options={legacyHeaderOptions('Add Building')} />
+      <Stack.Screen name="FloorDetail" component={FloorDetailScreen} options={legacyHeaderOptions('Floor')} />
+      <Stack.Screen name="RoomDetail" component={RoomDetailScreen} options={legacyHeaderOptions('Room')} />
       <Stack.Screen name="RentDetail" component={RentDetailScreen} options={legacyHeaderOptions('Rent Ledger')} />
       <Stack.Screen name="PaymentProofs" component={PaymentProofsScreen} options={legacyHeaderOptions('Payment Proofs')} />
       <Stack.Screen name="Documents" component={DocumentsScreen} options={legacyHeaderOptions('KYC & Documents')} />

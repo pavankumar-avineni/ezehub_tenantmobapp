@@ -56,7 +56,12 @@ export const useAuthStore = create((set, get) => ({
       logAction('AUTH', 'Persisted token verified valid; restoring authenticated session', { email: user?.email });
       set({ user, accessToken, refreshToken, isLoading: false });
     } catch (err) {
-      logError('AUTH', 'Persisted token invalid or expired on startup; clearing session before UI render', err);
+      // An expired session (401) is normal and simply leads to the login page, so it is not an error.
+      if (err?.response?.status === 401) {
+        logAction('AUTH', 'Saved session expired; showing login');
+      } else {
+        logError('AUTH', 'Could not verify saved session; clearing it before UI render', err);
+      }
       await SecureStore.deleteItemAsync('auth');
       set({ user: null, accessToken: null, refreshToken: null, isLoading: false });
     }

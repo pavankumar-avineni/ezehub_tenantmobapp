@@ -1,4 +1,3 @@
-﻿// C:\ezehub\src\screens\DashboardScreen.js
 import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
@@ -13,19 +12,24 @@ import {
   StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useQuery, useQueries } from '@tanstack/react-query';
+import api from '../services/api';
+import { useAuthStore } from '../stores/authStore';
 import { useTheme } from '../theme/ThemeContext';
 import RevealCard from '../components/RevealCard';
 import StatusBadge from '../components/StatusBadge';
 import { logAction } from '../utils/logger';
+import { formatINR, toNumber } from '../utils/format';
 
 const DRAWER_WIDTH = Math.min(Dimensions.get('window').width * 0.78, 310);
 
+// Navigation entries only. Counts shown next to them come from the backend.
 const SIDEBAR_ITEMS = [
   { section: 'QUICK CONTROLS', items: [
-    { route: 'BedMap', emoji: '🛏️', label: 'Bed Alignments & Map', badge: '10 Free' },
-    { route: 'Discounts', emoji: '🏷️', label: 'Discounts & Waivers', badge: '3 Rules' },
-    { route: 'FoodMenu', emoji: '🍛', label: 'Canteen Food Menu', badge: 'Today' },
-    { route: 'Promotions', emoji: '📣', label: 'Promotions & Referrals', badge: 'Live' },
+    { route: 'BedMap', emoji: '🛏️', label: 'Bed Alignments & Map', badgeKey: 'availableBeds' },
+    { route: 'Discounts', emoji: '🏷️', label: 'Discounts & Waivers' },
+    { route: 'FoodMenu', emoji: '🍛', label: 'Canteen Food Menu' },
+    { route: 'Promotions', emoji: '📣', label: 'Promotions & Referrals' },
   ]},
   { section: 'PROPERTY & ACCESS', items: [
     { route: 'Buildings', emoji: '🏢', label: 'Buildings & Blocks' },
@@ -36,7 +40,6 @@ const SIDEBAR_ITEMS = [
 ];
 
 const QUICK_ACTIONS = [
-  { route: 'AddResident', emoji: '➕', label: 'Add Tenant' },
   { route: 'BedMap', emoji: '🛏️', label: 'Bed Map' },
   { route: 'Discounts', emoji: '🏷️', label: 'Discounts' },
   { route: 'FoodMenu', emoji: '🍛', label: 'Food Menu' },
@@ -44,43 +47,73 @@ const QUICK_ACTIONS = [
   { route: 'Promotions', emoji: '📣', label: 'Promotions' },
 ];
 
-const BUILDINGS = [
-  {
-    id: 'block-a',
-    tag: 'BLOCK A · PORUR',
-    name: 'EzeHub Residency — Block A',
-    location: 'Porur, Chennai',
-    occupancy: '92% Full',
-    beds: '33/36 Beds',
-    floors: '3 Floors • 12 Rooms',
-    accent: '#064E3B',
-  },
-  {
-    id: 'block-b',
-    tag: 'BLOCK B · GUINDY',
-    name: 'EzeHub Executive PG — Block B',
-    location: 'Guindy, Chennai',
-    occupancy: '80% Full',
-    beds: '29/36 Beds',
-    floors: '3 Floors • 12 Rooms',
-    accent: '#1E3A8A',
-  },
-];
+// Banner colours rotate per building. Styling only.
+// Black / charcoal banners with gold detailing, alternating per building.
+const BANNER_ACCENTS = ['#0A0A0A', '#1C1A17', '#141414', '#211E19'];
 
-const EXTRA_MODULES = [
-  { route: 'BedMap', emoji: '🛏️', title: 'Bed Map & Alignments', desc: '10 beds vacant across 2 blocks', badge: 'Live' },
-  { route: 'Discounts', emoji: '🏷️', title: 'Discounts & Waivers', desc: '3 active student & stay codes', badge: '3 Active' },
-  { route: 'FoodMenu', emoji: '🍛', title: 'Canteen Food Menu', desc: 'Dinner: Chapati & Paneer Masala', badge: 'Today' },
-  { route: 'Complaints', emoji: '🛠️', title: 'Complaints', desc: '4 open issues • 2 urgent', badge: 'Action' },
-  { route: 'Staff', emoji: '🧑‍💼', title: 'Staff & Wardens', desc: '9 active staff on shift today', badge: 'On Duty' },
-  { route: 'Finance', emoji: '📊', title: 'Finance & P&L', desc: 'Net surplus +₹1,68,000 this month', badge: 'Paid' },
-];
+const unwrap = (res) => res.data?.data;
 
 export default function DashboardScreen({ navigation }) {
   const { colors, isDark, toggleTheme } = useTheme();
-  const [refreshing, setRefreshing] = useState(false);
+  const user = useAuthStore((s) => s.user);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
+
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
+
+  const dashboardQ = useQuery({
+    queryKey: ['tenant-dashboard'],
+    queryFn: async () => unwrap(await api.get('/tenant/dashboard')),
+  });
+
+  const buildingsQ = useQuery({
+    queryKey: ['buildings-list'],
+    queryFn: async () => (await api.get('/tenant/buildings', { params: { limit: 100 } })).data,
+  });
+  const buildings = buildingsQ.data?.data || [];
+
+  const statsQs = useQueries({
+    queries: buildings.map((b) => ({
+      queryKey: ['building-stats', b.id],
+      queryFn: async () => unwrap(await api.get(`/tenant/buildings/${b.id}/stats`)),
+    })),
+  });
+
+  const notificationsQ = useQuery({
+    queryKey: ['notifications-unread'],
+    queryFn: async () => unwrap(await api.get('/tenant/notifications', { params: { limit: 1 } })),
+  });
+
+  // Needs the REPORTS add-on and reports:read. When unavailable the collected line is hidden.
+  const collectionQ = useQuery({
+    queryKey: ['rent-collection', month, year],
+    queryFn: async () => unwrap(await api.get('/tenant/reports/rent-collection', { params: { month, year } })),
+    retry: false,
+  });
+
+  const dashboard = dashboardQ.data;
+  const statsByBuilding = {};
+  buildings.forEach((b, i) => {
+    if (statsQs[i]?.data) statsByBuilding[b.id] = statsQs[i].data;
+  });
+  const statsLoaded = buildings.length > 0 && statsQs.every((q) => q.isSuccess);
+  const bedTotals = Object.values(statsByBuilding).reduce(
+    (acc, s) => ({
+      total: acc.total + toNumber(s.stats?.totalBeds),
+      occupied: acc.occupied + toNumber(s.stats?.occupiedBeds),
+      available: acc.available + toNumber(s.stats?.availableBeds),
+    }),
+    { total: 0, occupied: 0, available: 0 }
+  );
+  const occupancyPct = dashboard ? Math.round(toNumber(dashboard.occupancyRate)) : null;
+  const unreadCount = toNumber(notificationsQ.data?.unreadCount);
+  const collection = collectionQ.isSuccess ? collectionQ.data : null;
+
+  const badgeValues = {
+    availableBeds: statsLoaded ? `${bedTotals.available} Free` : null,
+  };
 
   const openDrawer = () => {
     setDrawerOpen(true);
@@ -104,11 +137,15 @@ export default function DashboardScreen({ navigation }) {
     });
   };
 
+  const refreshing = dashboardQ.isRefetching || buildingsQ.isRefetching;
   const onRefresh = useCallback(() => {
-    setRefreshing(true);
     logAction?.('DASHBOARD_REFRESH', { timestamp: Date.now() });
-    setTimeout(() => setRefreshing(false), 600);
-  }, []);
+    dashboardQ.refetch();
+    buildingsQ.refetch();
+    notificationsQ.refetch();
+    collectionQ.refetch();
+    statsQs.forEach((q) => q.refetch());
+  }, [dashboardQ, buildingsQ, notificationsQ, collectionQ, statsQs]);
 
   const handleNavigate = (screen, params = {}) => {
     logAction?.('NAVIGATE_FROM_DASHBOARD', { target: screen, params });
@@ -124,7 +161,6 @@ export default function DashboardScreen({ navigation }) {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
         }
       >
-        {/* TOP HEADER WITH 3-ROW HAMBURGER MENU BUTTON */}
         <RevealCard isHero delay={0}>
           <View style={styles.headerRow}>
             <View style={styles.brandRow}>
@@ -140,8 +176,10 @@ export default function DashboardScreen({ navigation }) {
               </TouchableOpacity>
 
               <View>
-                <Text style={[styles.dateText, { color: colors.textSecondary }]}>EzeHub Operations</Text>
-                <Text style={[styles.greetingText, { color: colors.textPrimary }]}>Welcome, Tharun</Text>
+                <Text style={[styles.dateText, { color: colors.textSecondary }]}>{user?.tenant?.name || ''}</Text>
+                <Text style={[styles.greetingText, { color: colors.textPrimary }]}>
+                  {user?.firstName ? `Welcome, ${user.firstName}` : 'Welcome'}
+                </Text>
               </View>
             </View>
 
@@ -159,12 +197,11 @@ export default function DashboardScreen({ navigation }) {
                 style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
               >
                 <Text style={{ fontSize: 15 }}>🔔</Text>
-                <View style={styles.notifDot} />
+                {unreadCount > 0 ? <View style={styles.notifDot} /> : null}
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* PRIMARY FINANCIAL & OCCUPANCY HERO CARD */}
           <View
             style={[
               styles.heroCard,
@@ -177,10 +214,17 @@ export default function DashboardScreen({ navigation }) {
             <View style={styles.heroTopRow}>
               <View>
                 <Text style={[styles.heroLabel, { color: colors.primary }]}>💰 PENDING RENT DUE</Text>
-                <Text style={styles.heroAmount}>₹48,500</Text>
-                <Text style={styles.heroSub}>
-                  Collected: <Text style={{ color: colors.primary, fontWeight: '700' }}>₹2,14,000</Text> (82%)
-                </Text>
+                <Text style={styles.heroAmount}>{dashboard ? formatINR(dashboard.pendingRent) : '—'}</Text>
+                {collection ? (
+                  <Text style={styles.heroSub}>
+                    Collected this month:{' '}
+                    <Text style={{ color: colors.primary, fontWeight: '700' }}>{formatINR(collection.totalCollected)}</Text>
+                    {' '}({Math.round(toNumber(collection.collectionRate))}%)
+                  </Text>
+                ) : null}
+                {dashboardQ.isError ? (
+                  <Text style={styles.heroSub}>Could not load dashboard. Pull to retry.</Text>
+                ) : null}
               </View>
 
               <TouchableOpacity
@@ -195,16 +239,79 @@ export default function DashboardScreen({ navigation }) {
             <View style={styles.heroDivider}>
               <View style={styles.occRow}>
                 <Text style={styles.occLabel}>🛏️ Live Bed Occupancy</Text>
-                <Text style={styles.occValue}>86% · 62/72 Beds</Text>
+                <Text style={styles.occValue}>
+                  {occupancyPct === null ? '—' : `${occupancyPct}%`}
+                  {statsLoaded ? ` · ${bedTotals.occupied}/${bedTotals.total} Beds` : ''}
+                </Text>
               </View>
               <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: '86%', backgroundColor: colors.primary }]} />
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${Math.min(occupancyPct || 0, 100)}%`, backgroundColor: colors.primary },
+                  ]}
+                />
               </View>
             </View>
           </View>
 
-          {/* 6 QUICK ACCESS TILES (INCLUDING DISCOUNTS & CANTEEN MENU) */}
-          <View style={styles.quickGrid}>
+        </RevealCard>
+
+        <View style={styles.sectionHeader}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>YOUR PROPERTIES</Text>
+          <TouchableOpacity onPress={() => handleNavigate('Buildings')}>
+            <Text style={[styles.sectionLink, { color: colors.primary }]}>View All ›</Text>
+          </TouchableOpacity>
+        </View>
+
+        {buildingsQ.isLoading ? (
+          <Text style={[styles.moduleDesc, { color: colors.textSecondary, marginBottom: 12 }]}>Loading buildings...</Text>
+        ) : buildingsQ.isError ? (
+          <Text style={[styles.moduleDesc, { color: colors.danger, marginBottom: 12 }]}>Could not load buildings.</Text>
+        ) : buildings.length === 0 ? (
+          <Text style={[styles.moduleDesc, { color: colors.textSecondary, marginBottom: 12 }]}>No buildings added yet.</Text>
+        ) : null}
+
+        {buildings.map((b, idx) => {
+          const s = statsByBuilding[b.id]?.stats;
+          const floorsCount = statsByBuilding[b.id]?._count?.floors ?? b._count?.floors;
+          const place = [b.city, b.state].filter(Boolean).join(', ') || b.address;
+          const layout = [
+            floorsCount !== undefined ? `${floorsCount} Floors` : null,
+            s ? `${s.totalRooms} Rooms` : null,
+          ].filter(Boolean).join(' • ');
+          return (
+            <RevealCard key={b.id} delay={80 + idx * 75}>
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => handleNavigate('Buildings', { buildingId: b.id })}
+                style={[styles.propertyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
+                <View style={[styles.propertyBanner, { backgroundColor: BANNER_ACCENTS[idx % BANNER_ACCENTS.length] }]}>
+                  <View style={styles.bannerTopRow}>
+                    <View style={styles.blockPill}>
+                      <Text style={styles.blockPillText}>🏢 {b.code}</Text>
+                    </View>
+                    {s ? <StatusBadge label={`${Math.round(toNumber(s.occupancyRate))}% Full`} variant="success" theme={colors} /> : null}
+                  </View>
+
+                  <Text style={styles.propertyName}>{b.name}</Text>
+                  <Text style={styles.propertyLoc}>📍 {place}{layout ? ` • ${layout}` : ''}</Text>
+                </View>
+
+                <View style={styles.propertyFooter}>
+                  <Text style={[styles.propertyBeds, { color: colors.textSecondary }]}>
+                    {s ? `${s.occupiedBeds}/${s.totalBeds} Beds Occupied` : ''}
+                  </Text>
+                  <Text style={[styles.propertyManage, { color: colors.primary }]}>Manage Block →</Text>
+                </View>
+              </TouchableOpacity>
+            </RevealCard>
+          );
+        })}
+
+        <RevealCard delay={120}>
+          <View style={[styles.quickGrid, { marginTop: 4 }]}>
             {QUICK_ACTIONS.map((qa) => (
               <TouchableOpacity
                 key={qa.route}
@@ -216,70 +323,14 @@ export default function DashboardScreen({ navigation }) {
                 <Text style={[styles.quickLabel, { color: colors.textPrimary }]}>{qa.label}</Text>
               </TouchableOpacity>
             ))}
+            {/* Empty cells keep a short last row aligned to the left */}
+            {Array.from({ length: (3 - (QUICK_ACTIONS.length % 3)) % 3 }).map((_, i) => (
+              <View key={`spacer-${i}`} style={[styles.quickCard, { borderWidth: 0 }]} />
+            ))}
           </View>
         </RevealCard>
-
-        {/* YOUR PROPERTIES SECTION */}
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>YOUR PROPERTIES</Text>
-          <TouchableOpacity onPress={() => handleNavigate('Buildings')}>
-            <Text style={[styles.sectionLink, { color: colors.primary }]}>View All ›</Text>
-          </TouchableOpacity>
-        </View>
-
-        {BUILDINGS.map((b, idx) => (
-          <RevealCard key={b.id} delay={80 + idx * 75}>
-            <TouchableOpacity
-              activeOpacity={0.9}
-              onPress={() => handleNavigate('Buildings', { buildingId: b.id })}
-              style={[styles.propertyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            >
-              <View style={[styles.propertyBanner, { backgroundColor: b.accent }]}>
-                <View style={styles.bannerTopRow}>
-                  <View style={styles.blockPill}>
-                    <Text style={styles.blockPillText}>🏢 {b.tag}</Text>
-                  </View>
-                  <StatusBadge label={b.occupancy} variant="success" theme={colors} />
-                </View>
-
-                <Text style={styles.propertyName}>{b.name}</Text>
-                <Text style={styles.propertyLoc}>📍 {b.location} • {b.floors}</Text>
-              </View>
-
-              <View style={styles.propertyFooter}>
-                <Text style={[styles.propertyBeds, { color: colors.textSecondary }]}>{b.beds} Occupied</Text>
-                <Text style={[styles.propertyManage, { color: colors.primary }]}>Manage Block →</Text>
-              </View>
-            </TouchableOpacity>
-          </RevealCard>
-        ))}
-
-        {/* OPERATIONS & MODULES */}
-        <View style={[styles.sectionHeader, { marginTop: 8 }]}>
-          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>OPERATIONS & MODULES</Text>
-        </View>
-
-        {EXTRA_MODULES.map((mod, idx) => (
-          <RevealCard key={mod.route} delay={150 + idx * 50}>
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleNavigate(mod.route)}
-              style={[styles.moduleCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            >
-              <View style={[styles.moduleIconBox, { backgroundColor: colors.surfaceElevated }]}>
-                <Text style={{ fontSize: 19 }}>{mod.emoji}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.moduleTitle, { color: colors.textPrimary }]}>{mod.title}</Text>
-                <Text style={[styles.moduleDesc, { color: colors.textSecondary }]}>{mod.desc}</Text>
-              </View>
-              <StatusBadge label={mod.badge} theme={colors} />
-            </TouchableOpacity>
-          </RevealCard>
-        ))}
       </ScrollView>
 
-      {/* LEFT SLIDE-OUT SIDEBAR DRAWER */}
       <Modal visible={drawerOpen} transparent animationType="none" onRequestClose={() => closeDrawer()}>
         <View style={styles.drawerOverlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => closeDrawer()} />
@@ -296,15 +347,14 @@ export default function DashboardScreen({ navigation }) {
             ]}
           >
             <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-              {/* Drawer Brand Header */}
               <View style={[styles.drawerHeader, { borderBottomColor: colors.border }]}>
                 <View style={styles.drawerBrandRow}>
                   <View style={[styles.drawerLogo, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
                     <Text style={{ fontSize: 20 }}>🏢</Text>
                   </View>
                   <View>
-                    <Text style={[styles.drawerTitle, { color: colors.textPrimary }]}>EzeHub PG</Text>
-                    <Text style={[styles.drawerSub, { color: colors.textSecondary }]}>Owner Command Menu</Text>
+                    <Text style={[styles.drawerTitle, { color: colors.textPrimary }]}>{user?.tenant?.name || ''}</Text>
+                    <Text style={[styles.drawerSub, { color: colors.textSecondary }]}>{user?.role?.name || ''}</Text>
                   </View>
                 </View>
 
@@ -316,28 +366,29 @@ export default function DashboardScreen({ navigation }) {
                 </TouchableOpacity>
               </View>
 
-              {/* Drawer Navigation Items */}
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.drawerScroll}>
                 {SIDEBAR_ITEMS.map((group) => (
                   <View key={group.section} style={{ marginBottom: 18 }}>
                     <Text style={[styles.drawerSection, { color: colors.textSecondary }]}>{group.section}</Text>
-                    {group.items.map((item) => (
-                      <TouchableOpacity
-                        key={item.label}
-                        activeOpacity={0.8}
-                        onPress={() => closeDrawer(() => handleNavigate(item.route, item.params || {}))}
-                        style={[styles.drawerRow, { backgroundColor: colors.background, borderColor: colors.border }]}
-                      >
-                        <Text style={{ fontSize: 18 }}>{item.emoji}</Text>
-                        <Text style={[styles.drawerRowLabel, { color: colors.textPrimary }]}>{item.label}</Text>
-                        {item.badge ? <StatusBadge label={item.badge} theme={colors} /> : null}
-                      </TouchableOpacity>
-                    ))}
+                    {group.items.map((item) => {
+                      const badge = item.badgeKey ? badgeValues[item.badgeKey] : null;
+                      return (
+                        <TouchableOpacity
+                          key={item.label}
+                          activeOpacity={0.8}
+                          onPress={() => closeDrawer(() => handleNavigate(item.route, item.params || {}))}
+                          style={[styles.drawerRow, { backgroundColor: colors.background, borderColor: colors.border }]}
+                        >
+                          <Text style={{ fontSize: 18 }}>{item.emoji}</Text>
+                          <Text style={[styles.drawerRowLabel, { color: colors.textPrimary }]}>{item.label}</Text>
+                          {badge ? <StatusBadge label={badge} theme={colors} /> : null}
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
                 ))}
               </ScrollView>
 
-              {/* Drawer Footer Theme Toggle */}
               <View style={[styles.drawerFooter, { borderTopColor: colors.border }]}>
                 <TouchableOpacity
                   onPress={() => toggleTheme(isDark ? 'light' : 'dark')}
@@ -400,14 +451,14 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#EF4444',
+    backgroundColor: '#D4AF37',
   },
   heroCard: {
     borderRadius: 26,
     padding: 20,
     borderWidth: 1,
     marginBottom: 14,
-    shadowColor: '#0F172A',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.16,
     shadowRadius: 16,
@@ -416,12 +467,12 @@ const styles = StyleSheet.create({
   heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   heroLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
   heroAmount: { fontSize: 30, fontWeight: '800', color: '#FFFFFF', marginTop: 4, letterSpacing: -0.5 },
-  heroSub: { fontSize: 12, color: '#CBD5E1', marginTop: 4 },
+  heroSub: { fontSize: 12, color: '#D6D3D1', marginTop: 4 },
   collectBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14 },
-  collectBtnText: { color: '#090D16', fontSize: 12, fontWeight: '800' },
+  collectBtnText: { color: '#0A0A0A', fontSize: 12, fontWeight: '800' },
   heroDivider: { marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.12)' },
   occRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  occLabel: { color: '#CBD5E1', fontSize: 12, fontWeight: '500' },
+  occLabel: { color: '#D6D3D1', fontSize: 12, fontWeight: '500' },
   occValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   progressTrack: { height: 7, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 999 },
@@ -474,7 +525,7 @@ const styles = StyleSheet.create({
   },
   blockPillText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
   propertyName: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  propertyLoc: { color: '#E2E8F0', fontSize: 12, marginTop: 3 },
+  propertyLoc: { color: '#D6D3D1', fontSize: 12, marginTop: 3 },
   propertyFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',

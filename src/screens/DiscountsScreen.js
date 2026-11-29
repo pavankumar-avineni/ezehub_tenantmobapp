@@ -1,4 +1,3 @@
-// C:\ezehub\src\screens\DiscountsScreen.js
 import React, { useState } from 'react';
 import {
   View,
@@ -9,89 +8,86 @@ import {
   Modal,
   TextInput,
   StyleSheet,
+  Alert,
+  ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import api from '../services/api';
+import { goBackSafe } from '../navigation/goBack';
 import { useTheme } from '../theme/ThemeContext';
 import RevealCard from '../components/RevealCard';
 import StatusBadge from '../components/StatusBadge';
 import { logAction } from '../utils/logger';
+import { apiErrorMessage, formatDate, formatINR, humanize, toNumber } from '../utils/format';
 
-const INITIAL_DISCOUNTS = [
-  {
-    id: 'd1',
-    code: 'STUDENT1000',
-    title: 'Semester Early-Bird Waiver',
-    value: '₹1,000 OFF',
-    desc: 'Applied to first month rent for verified college IDs',
-    usedCount: 14,
-    active: true,
-  },
-  {
-    id: 'd2',
-    code: 'ANNUAL10',
-    title: '6-Month Advance Stay',
-    value: '10% OFF',
-    desc: 'Automatic monthly waiver for 6+ month lock-in agreements',
-    usedCount: 8,
-    active: true,
-  },
-  {
-    id: 'd3',
-    code: 'WELCOME500',
-    title: 'Spot Booking Instant Off',
-    value: '₹500 OFF',
-    desc: 'Valid on same-day token deposit payments',
-    usedCount: 21,
-    active: false,
-  },
-];
+const DISCOUNT_TYPES = ['FLAT', 'PERCENTAGE'];
+
+const valueLabel = (d) =>
+  d.type === 'PERCENTAGE' ? `${toNumber(d.value)}% OFF` : `${formatINR(d.value)} OFF`;
 
 export default function DiscountsScreen({ navigation }) {
   const { colors } = useTheme();
-  const [discounts, setDiscounts] = useState(INITIAL_DISCOUNTS);
+  const queryClient = useQueryClient();
   const [modalVisible, setModalVisible] = useState(false);
-  const [newCode, setNewCode] = useState('');
-  const [newTitle, setNewTitle] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newType, setNewType] = useState('FLAT');
   const [newValue, setNewValue] = useState('');
+  const [newDescription, setNewDescription] = useState('');
 
-  const toggleDiscount = (id) => {
-    setDiscounts((prev) =>
-      prev.map((item) => {
-        if (item.id === id) {
-          logAction?.('TOGGLE_DISCOUNT', { id, active: !item.active });
-          return { ...item, active: !item.active };
-        }
-        return item;
-      })
-    );
-  };
+  const listQ = useQuery({
+    queryKey: ['discounts'],
+    queryFn: async () => (await api.get('/tenant/discounts', { params: { limit: 100 } })).data,
+  });
+  const discounts = listQ.data?.data || [];
+
+  const toggleMutation = useMutation({
+    mutationFn: async ({ id, isActive }) => (await api.put(`/tenant/discounts/${id}`, { isActive })).data,
+    onSuccess: (_res, vars) => {
+      logAction?.('TOGGLE_DISCOUNT', vars);
+      queryClient.invalidateQueries({ queryKey: ['discounts'] });
+    },
+    onError: (err) => Alert.alert('Update failed', apiErrorMessage(err)),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (body) => (await api.post('/tenant/discounts', body)).data,
+    onSuccess: (res) => {
+      logAction?.('CREATE_DISCOUNT', { id: res?.data?.id });
+      queryClient.invalidateQueries({ queryKey: ['discounts'] });
+      setNewName('');
+      setNewValue('');
+      setNewDescription('');
+      setNewType('FLAT');
+      setModalVisible(false);
+    },
+    onError: (err) => Alert.alert('Create failed', apiErrorMessage(err)),
+  });
 
   const handleAddDiscount = () => {
-    if (!newCode.trim() || !newValue.trim()) return;
-    const created = {
-      id: `d-${Date.now()}`,
-      code: newCode.trim().toUpperCase(),
-      title: newTitle.trim() || 'Custom Rent Discount',
-      value: newValue.trim(),
-      desc: 'Created from EzeHub Owner Console',
-      usedCount: 0,
-      active: true,
+    const value = Number(newValue);
+    if (!newName.trim()) return Alert.alert('Missing name', 'Enter a name for the discount.');
+    if (!Number.isFinite(value) || value <= 0) return Alert.alert('Invalid value', 'Enter a value greater than 0.');
+    if (newType === 'PERCENTAGE' && value > 100) return Alert.alert('Invalid value', 'A percentage cannot exceed 100.');
+    const body = {
+      name: newName.trim(),
+      type: newType,
+      value,
+      startDate: new Date().toISOString(),
     };
-    setDiscounts([created, ...discounts]);
-    logAction?.('CREATE_DISCOUNT', created);
-    setNewCode('');
-    setNewTitle('');
-    setNewValue('');
-    setModalVisible(false);
+    if (newDescription.trim()) body.description = newDescription.trim();
+    createMutation.mutate(body);
   };
 
-  const activeCount = discounts.filter((d) => d.active).length;
+  const activeCount = discounts.filter((d) => d.isActive).length;
+  const totalUsage = discounts.reduce((sum, d) => sum + toNumber(d.usageCount), 0);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={() => navigation.goBack()}
+          onPress={() => goBackSafe(navigation)}
           style={[styles.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
         >
           <Text style={[styles.backText, { color: colors.textPrimary }]}>←</Text>
@@ -105,94 +101,114 @@ export default function DiscountsScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <RevealCard isHero>
-          <View style={[styles.summaryCard, { backgroundColor: colors.heroStart }]}>
-            <View>
-              <Text style={[styles.summaryLabel, { color: colors.primary }]}>ACTIVE WAIVER RULES</Text>
-              <Text style={styles.summaryValue}>{activeCount} Active Rules</Text>
-              <Text style={styles.summarySub}>₹14,500 total waived across 22 beds this month</Text>
-            </View>
-            <Text style={{ fontSize: 28 }}>🎟️</Text>
-          </View>
-        </RevealCard>
-
-        {discounts.map((item, idx) => (
-          <RevealCard key={item.id} delay={80 + idx * 60}>
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={styles.cardTop}>
-                <View style={[styles.codePill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-                  <Text style={[styles.codeText, { color: colors.primary }]}>{item.code}</Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={listQ.isRefetching} onRefresh={() => listQ.refetch()} tintColor={colors.primary} />}
+      >
+        {listQ.isLoading ? (
+          <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
+        ) : listQ.isError ? (
+          <Text style={[styles.message, { color: colors.danger }]}>{apiErrorMessage(listQ.error)}</Text>
+        ) : (
+          <>
+            <RevealCard isHero>
+              <View style={[styles.summaryCard, { backgroundColor: colors.heroStart }]}>
+                <View>
+                  <Text style={[styles.summaryLabel, { color: colors.primary }]}>ACTIVE WAIVER RULES</Text>
+                  <Text style={styles.summaryValue}>{activeCount} of {discounts.length} Active</Text>
+                  <Text style={styles.summarySub}>Redeemed {totalUsage} times in total</Text>
                 </View>
-                <Switch
-                  value={item.active}
-                  onValueChange={() => toggleDiscount(item.id)}
-                  trackColor={{ false: colors.border, true: colors.primary }}
-                  thumbColor="#FFFFFF"
-                />
+                <Text style={{ fontSize: 28 }}>🎟️</Text>
               </View>
+            </RevealCard>
 
-              <Text style={[styles.discountValue, { color: colors.textPrimary }]}>{item.value}</Text>
-              <Text style={[styles.discountTitle, { color: colors.textPrimary }]}>{item.title}</Text>
-              <Text style={[styles.discountDesc, { color: colors.textSecondary }]}>{item.desc}</Text>
+            {discounts.length === 0 ? (
+              <Text style={[styles.message, { color: colors.textSecondary }]}>No discounts yet. Tap “+ New” to create one.</Text>
+            ) : null}
 
-              <View style={[styles.cardFooter, { borderTopColor: colors.border }]}>
-                <Text style={[styles.usedText, { color: colors.textSecondary }]}>
-                  Redeemed {item.usedCount} times
-                </Text>
-                <StatusBadge label={item.active ? 'ACTIVE' : 'INACTIVE'} theme={colors} />
-              </View>
-            </View>
-          </RevealCard>
-        ))}
+            {discounts.map((item, idx) => (
+              <RevealCard key={item.id} delay={80 + idx * 60}>
+                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <View style={styles.cardTop}>
+                    <View style={[styles.codePill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                      <Text style={[styles.codeText, { color: colors.primary }]}>{humanize(item.category)}</Text>
+                    </View>
+                    <Switch
+                      value={item.isActive}
+                      disabled={toggleMutation.isPending}
+                      onValueChange={(v) => toggleMutation.mutate({ id: item.id, isActive: v })}
+                      trackColor={{ false: colors.border, true: colors.primary }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+
+                  <Text style={[styles.discountValue, { color: colors.textPrimary }]}>{valueLabel(item)}</Text>
+                  <Text style={[styles.discountTitle, { color: colors.textPrimary }]}>{item.name}</Text>
+                  {item.description ? (
+                    <Text style={[styles.discountDesc, { color: colors.textSecondary }]}>{item.description}</Text>
+                  ) : null}
+                  <Text style={[styles.discountDesc, { color: colors.textSecondary }]}>
+                    {formatDate(item.startDate)}{item.endDate ? ` – ${formatDate(item.endDate)}` : ' onwards'}
+                  </Text>
+
+                  <View style={[styles.cardFooter, { borderTopColor: colors.border }]}>
+                    <Text style={[styles.usedText, { color: colors.textSecondary }]}>
+                      Redeemed {item.usageCount}{item.maxUsage ? ` / ${item.maxUsage}` : ''} times
+                    </Text>
+                    <StatusBadge label={item.isActive ? 'ACTIVE' : 'INACTIVE'} theme={colors} />
+                  </View>
+                </View>
+              </RevealCard>
+            ))}
+          </>
+        )}
       </ScrollView>
 
-      <Modal visible={modalVisible} transparent animationType="slide">
+      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={() => setModalVisible(false)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>New Discount Rule</Text>
             <TextInput
-              placeholder="Coupon Code (e.g. FESTIVE1000)"
+              placeholder="Discount name"
               placeholderTextColor={colors.textSecondary}
-              value={newCode}
-              onChangeText={setNewCode}
-              autoCapitalize="characters"
-              style={[
-                styles.input,
-                {
-                  color: colors.textPrimary,
-                  borderColor: colors.border,
-                  backgroundColor: colors.background,
-                },
-              ]}
+              value={newName}
+              onChangeText={setNewName}
+              style={[styles.input, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.background }]}
             />
+            <View style={styles.typeRow}>
+              {DISCOUNT_TYPES.map((t) => {
+                const active = newType === t;
+                return (
+                  <TouchableOpacity
+                    key={t}
+                    onPress={() => setNewType(t)}
+                    style={[
+                      styles.typePill,
+                      { backgroundColor: active ? colors.primary : colors.background, borderColor: active ? colors.primary : colors.border },
+                    ]}
+                  >
+                    <Text style={{ color: active ? '#0A0A0A' : colors.textPrimary, fontWeight: '700' }}>
+                      {t === 'FLAT' ? '₹ Flat amount' : '% Percentage'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
             <TextInput
-              placeholder="Offer Title (e.g. Pongal Move-In Offer)"
-              placeholderTextColor={colors.textSecondary}
-              value={newTitle}
-              onChangeText={setNewTitle}
-              style={[
-                styles.input,
-                {
-                  color: colors.textPrimary,
-                  borderColor: colors.border,
-                  backgroundColor: colors.background,
-                },
-              ]}
-            />
-            <TextInput
-              placeholder="Discount Value (e.g. ₹1,000 OFF or 15% OFF)"
+              placeholder={newType === 'FLAT' ? 'Amount in ₹' : 'Percentage'}
               placeholderTextColor={colors.textSecondary}
               value={newValue}
               onChangeText={setNewValue}
-              style={[
-                styles.input,
-                {
-                  color: colors.textPrimary,
-                  borderColor: colors.border,
-                  backgroundColor: colors.background,
-                },
-              ]}
+              keyboardType="numeric"
+              style={[styles.input, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.background }]}
+            />
+            <TextInput
+              placeholder="Description (optional)"
+              placeholderTextColor={colors.textSecondary}
+              value={newDescription}
+              onChangeText={setNewDescription}
+              style={[styles.input, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.background }]}
             />
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -203,9 +219,12 @@ export default function DiscountsScreen({ navigation }) {
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={handleAddDiscount}
-                style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+                disabled={createMutation.isPending}
+                style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: createMutation.isPending ? 0.6 : 1 }]}
               >
-                <Text style={{ color: '#090D16', fontWeight: '800' }}>Create Rule</Text>
+                <Text style={{ color: '#0A0A0A', fontWeight: '800' }}>
+                  {createMutation.isPending ? 'Saving...' : 'Create Rule'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -235,7 +254,8 @@ const styles = StyleSheet.create({
   backText: { fontSize: 16, fontWeight: '800' },
   headerTitle: { fontSize: 17, fontWeight: '800' },
   addBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
-  addBtnText: { color: '#090D16', fontSize: 12, fontWeight: '800' },
+  addBtnText: { color: '#0A0A0A', fontSize: 12, fontWeight: '800' },
+  message: { textAlign: 'center', marginTop: 24, fontSize: 13, paddingHorizontal: 24 },
   scroll: { paddingHorizontal: 16, paddingBottom: 32 },
   summaryCard: {
     borderRadius: 24,
@@ -247,7 +267,7 @@ const styles = StyleSheet.create({
   },
   summaryLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
   summaryValue: { fontSize: 22, fontWeight: '800', color: '#FFFFFF', marginTop: 4 },
-  summarySub: { fontSize: 12, color: '#CBD5E1', marginTop: 3 },
+  summarySub: { fontSize: 12, color: '#D6D3D1', marginTop: 3 },
   card: {
     borderRadius: 22,
     borderWidth: 1,
@@ -295,6 +315,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     fontSize: 14,
   },
+  typeRow: { flexDirection: 'row', gap: 10 },
+  typePill: { flex: 1, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
   cancelBtn: {
     flex: 1,

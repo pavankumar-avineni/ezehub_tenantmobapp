@@ -1,16 +1,15 @@
-// C:\ezehub\src\screens\AddResidentScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   TextInput,
-  ScrollView,
   TouchableOpacity,
   StyleSheet,
+  ScrollView,
   Alert,
-  ActivityIndicator,
-  Platform,
   Image,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,54 +18,41 @@ import * as ImagePicker from 'expo-image-picker';
 import api from '../services/api';
 import { useTheme } from '../theme/ThemeContext';
 import { logAction } from '../utils/logger';
+import { apiErrorMessage, formatINR } from '../utils/format';
 
+// These lists mirror the enums in the backend's createResidentSchema.
 const GENDER_OPTIONS = ['MALE', 'FEMALE', 'OTHER'];
-const FOOD_OPTIONS = ['VEG', 'NON_VEG', 'VEGAN'];
-const BLOOD_GROUPS = [
-  'A_POSITIVE',
-  'A_NEGATIVE',
-  'B_POSITIVE',
-  'B_NEGATIVE',
-  'O_POSITIVE',
-  'O_NEGATIVE',
-  'AB_POSITIVE',
-  'AB_NEGATIVE',
-];
+const FOOD_OPTIONS = ['VEGETARIAN', 'NON_VEGETARIAN', 'VEGAN', 'JAIN'];
+const BLOOD_GROUPS = ['A_POSITIVE', 'A_NEGATIVE', 'B_POSITIVE', 'B_NEGATIVE', 'O_POSITIVE', 'O_NEGATIVE', 'AB_POSITIVE', 'AB_NEGATIVE'];
+const BLOOD_LABELS = {
+  A_POSITIVE: 'A+', A_NEGATIVE: 'A-', B_POSITIVE: 'B+', B_NEGATIVE: 'B-',
+  O_POSITIVE: 'O+', O_NEGATIVE: 'O-', AB_POSITIVE: 'AB+', AB_NEGATIVE: 'AB-',
+};
+// The backend stores these as free text; the app offers the common choices.
 const ID_PROOF_TYPES = ['AADHAAR', 'PAN', 'PASSPORT', 'DRIVING_LICENSE', 'VOTER_ID'];
 const OCCUPATION_TYPES = ['WORKING', 'STUDENT', 'OTHER'];
 const VEHICLE_TYPES = ['TWO_WHEELER', 'FOUR_WHEELER', 'BICYCLE', 'OTHER'];
 
-// Fallback property hierarchy when backend has no buildings seeded yet
-const LOCAL_HIERARCHY = {
-  buildings: [
-    { id: 'block-a', name: 'Block A • Porur' },
-    { id: 'block-b', name: 'Block B • Guindy' },
-  ],
-  floors: {
-    'block-a': [
-      { id: 'a-f0', name: 'Ground Floor' },
-      { id: 'a-f1', name: 'First Floor' },
-      { id: 'a-f2', name: 'Second Floor' },
-    ],
-    'block-b': [
-      { id: 'b-f1', name: 'First Floor' },
-      { id: 'b-f2', name: 'Second Floor' },
-      { id: 'b-f3', name: 'Third Floor' },
-    ],
-  },
-  rooms: {
-    'a-f0': [{ id: 'A-001', name: 'Room A-001' }, { id: 'A-002', name: 'Room A-002' }],
-    'a-f1': [{ id: 'A-101', name: 'Room A-101' }, { id: 'A-102', name: 'Room A-102' }],
-    'a-f2': [{ id: 'A-201', name: 'Room A-201' }, { id: 'A-202', name: 'Room A-202' }],
-    'b-f1': [{ id: 'B-101', name: 'Room B-101' }, { id: 'B-102', name: 'Room B-102' }],
-    'b-f2': [{ id: 'B-201', name: 'Room B-201' }, { id: 'B-202', name: 'Room B-202' }],
-    'b-f3': [{ id: 'B-301', name: 'Room B-301' }, { id: 'B-302', name: 'Room B-302' }],
-  },
-  beds: [
-    { id: 'B1', label: 'Bed B1 (Vacant)', status: 'AVAILABLE' },
-    { id: 'B2', label: 'Bed B2 (Vacant)', status: 'AVAILABLE' },
-    { id: 'B3', label: 'Bed B3 (Vacant)', status: 'AVAILABLE' },
-  ],
+const PHONE_RE = /^[6-9]\d{9}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Local calendar date as YYYY-MM-DD (toISOString would shift the day in IST).
+const toLocalDate = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// The backend validates dates with z.string().datetime(), so send a full ISO timestamp.
+const toIsoDate = (yyyyMmDd) => (yyyyMmDd ? `${yyyyMmDd}T00:00:00.000Z` : undefined);
+const fromLocalDate = (yyyyMmDd) => {
+  const [y, m, d] = yyyyMmDd.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+
+const fileFromAsset = (asset, fallbackName) => {
+  const ext = (asset.uri.split('.').pop() || 'jpg').toLowerCase();
+  return {
+    uri: asset.uri,
+    name: asset.fileName || `${fallbackName}.${ext}`,
+    type: asset.mimeType || `image/${ext === 'jpg' ? 'jpeg' : ext}`,
+  };
 };
 
 function SectionHeader({ title, icon, colors }) {
@@ -78,18 +64,7 @@ function SectionHeader({ title, icon, colors }) {
   );
 }
 
-function FormInput({
-  label,
-  value,
-  onChangeText,
-  placeholder,
-  keyboardType,
-  required,
-  multiline,
-  error,
-  maxLength,
-  colors,
-}) {
+function FormInput({ label, value, onChangeText, placeholder, keyboardType, required, multiline, error, maxLength, autoCapitalize, colors }) {
   return (
     <View style={styles.inputGroup}>
       <Text style={[styles.label, { color: colors.textSecondary }]}>
@@ -99,22 +74,19 @@ function FormInput({
       <TextInput
         style={[
           styles.input,
-          {
-            backgroundColor: colors.surfaceElevated,
-            borderColor: error ? colors.danger : colors.border,
-            color: colors.textPrimary,
-          },
+          multiline && styles.multiline,
+          { backgroundColor: colors.surfaceElevated, borderColor: error ? colors.danger : colors.border, color: colors.textPrimary },
         ]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder || label}
         placeholderTextColor={colors.textSecondary}
         keyboardType={keyboardType || 'default'}
+        autoCapitalize={autoCapitalize}
         multiline={multiline}
-        numberOfLines={multiline ? 3 : 1}
         maxLength={maxLength}
       />
-      {error && <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>}
+      {error ? <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text> : null}
     </View>
   );
 }
@@ -122,7 +94,7 @@ function FormInput({
 function DateField({ label, value, onChange, required, error, colors, minDate, maxDate }) {
   const [show, setShow] = useState(false);
   const display = value
-    ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    ? fromLocalDate(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
     : '';
   return (
     <View style={styles.inputGroup}>
@@ -131,32 +103,23 @@ function DateField({ label, value, onChange, required, error, colors, minDate, m
         {required && <Text style={{ color: colors.danger }}> *</Text>}
       </Text>
       <TouchableOpacity
-        style={[
-          styles.input,
-          styles.dateInput,
-          {
-            backgroundColor: colors.surfaceElevated,
-            borderColor: error ? colors.danger : colors.border,
-          },
-        ]}
+        style={[styles.input, styles.dateInput, { backgroundColor: colors.surfaceElevated, borderColor: error ? colors.danger : colors.border }]}
         onPress={() => setShow(true)}
       >
-        <Text style={[{ fontSize: 14 }, display ? { color: colors.textPrimary } : { color: colors.textSecondary }]}>
-          {display || 'Select date'}
-        </Text>
+        <Text style={{ fontSize: 14, color: display ? colors.textPrimary : colors.textSecondary }}>{display || 'Select date'}</Text>
         <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
       </TouchableOpacity>
-      {error && <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>}
+      {error ? <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text> : null}
       {show && (
         <DateTimePicker
-          value={value ? new Date(value) : new Date()}
+          value={value ? fromLocalDate(value) : maxDate && maxDate < new Date() ? maxDate : new Date()}
           mode="date"
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           maximumDate={maxDate}
           minimumDate={minDate}
           onChange={(e, d) => {
             setShow(Platform.OS === 'ios');
-            if (e.type !== 'dismissed' && d) onChange(d.toISOString().split('T')[0]);
+            if (e.type !== 'dismissed' && d) onChange(toLocalDate(d));
           }}
         />
       )}
@@ -164,14 +127,14 @@ function DateField({ label, value, onChange, required, error, colors, minDate, m
   );
 }
 
-function ChipPicker({ label, options, selected, onSelect, required, error, colors }) {
+function ChipPicker({ label, options, selected, onSelect, required, error, colors, labels }) {
   return (
     <View style={styles.inputGroup}>
       <Text style={[styles.label, { color: colors.textSecondary }]}>
         {label}
         {required && <Text style={{ color: colors.danger }}> *</Text>}
       </Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {options.map((opt) => {
           const isSelected = selected === opt;
           return (
@@ -184,46 +147,50 @@ function ChipPicker({ label, options, selected, onSelect, required, error, color
               ]}
               onPress={() => onSelect(isSelected ? '' : opt)}
             >
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: colors.textSecondary },
-                  isSelected && { color: '#090D16', fontWeight: '700' },
-                ]}
-              >
-                {opt.replace(/_/g, ' ')}
+              <Text style={[styles.chipText, { color: colors.textSecondary }, isSelected && { color: '#0A0A0A', fontWeight: '700' }]}>
+                {labels?.[opt] || opt.replace(/_/g, ' ')}
               </Text>
             </TouchableOpacity>
           );
         })}
       </ScrollView>
-      {error && <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>}
+      {error ? <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text> : null}
     </View>
   );
 }
 
+// Dates come back as ISO timestamps; the form works with YYYY-MM-DD.
+const isoToLocalDate = (iso) => (iso ? String(iso).slice(0, 10) : '');
+const STUDENT_PREFIX = 'Student • ';
+
+// Same screen is used to add a resident (no params) and to edit one (route.params.residentId).
 export default function AddResidentScreen({ navigation, route }) {
+  const residentId = route?.params?.residentId;
+  const isEdit = Boolean(residentId);
   const { colors } = useTheme();
   const queryClient = useQueryClient();
   const [errors, setErrors] = useState({});
-  const [profileImage, setProfileImage] = useState(null);
 
-  // Personal fields
+  // Photos are uploaded after the resident is created.
+  const [profileImage, setProfileImage] = useState(null);
+  const [idProofImages, setIdProofImages] = useState([]);
+
+  // Personal
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
+  const [alternatePhone, setAlternatePhone] = useState('');
   const [email, setEmail] = useState('');
   const [gender, setGender] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [bloodGroup, setBloodGroup] = useState('');
   const [foodPreference, setFoodPreference] = useState('');
-  const [identificationMark, setIdentificationMark] = useState('');
 
-  // Bed Assignment fields (supports prefill from BedMapScreen)
-  const [selectedBuilding, setSelectedBuilding] = useState('block-a');
-  const [selectedFloor, setSelectedFloor] = useState('a-f1');
-  const [selectedRoom, setSelectedRoom] = useState(route?.params?.prefillRoom || 'A-101');
-  const [selectedBed, setSelectedBed] = useState(route?.params?.prefillBed || 'B3');
+  // Bed assignment
+  const [selectedBuilding, setSelectedBuilding] = useState('');
+  const [selectedFloor, setSelectedFloor] = useState('');
+  const [selectedRoom, setSelectedRoom] = useState('');
+  const [selectedBed, setSelectedBed] = useState('');
 
   // Occupation
   const [occupationType, setOccupationType] = useState('');
@@ -231,12 +198,11 @@ export default function AddResidentScreen({ navigation, route }) {
   const [college, setCollege] = useState('');
   const [occupation, setOccupation] = useState('');
 
-  // ID Proof
+  // ID proof
   const [idProofType, setIdProofType] = useState('');
   const [idProofNumber, setIdProofNumber] = useState('');
-  const [idProofImages, setIdProofImages] = useState([]);
 
-  // Emergency Contact
+  // Emergency contact
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [emergencyRelation, setEmergencyRelation] = useState('');
@@ -246,232 +212,344 @@ export default function AddResidentScreen({ navigation, route }) {
   const [vehicleType, setVehicleType] = useState('');
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [vehicleModel, setVehicleModel] = useState('');
+  const [parkingSlot, setParkingSlot] = useState('');
 
   // Payment
   const [depositAmount, setDepositAmount] = useState('');
   const [advanceRent, setAdvanceRent] = useState('');
-  const [checkInDate, setCheckInDate] = useState(new Date().toISOString().split('T')[0]);
+  const [checkInDate, setCheckInDate] = useState(toLocalDate(new Date()));
   const [notes, setNotes] = useState('');
 
+  // Edit mode: load the resident and fill the form once.
+  const prefilled = useRef(false);
+  const existingQ = useQuery({
+    queryKey: ['resident-detail', residentId],
+    queryFn: async () => (await api.get(`/tenant/residents/${residentId}`)).data.data,
+    enabled: isEdit,
+  });
+  const existing = existingQ.data;
+
+  useEffect(() => {
+    navigation.setOptions({ title: isEdit ? 'Edit Resident' : 'Add Resident' });
+  }, [isEdit, navigation]);
+
+  useEffect(() => {
+    if (!existing || prefilled.current) return;
+    prefilled.current = true;
+    const r = existing;
+    setFirstName(r.firstName || '');
+    setLastName(r.lastName || '');
+    setPhone(r.phone || '');
+    setAlternatePhone(r.alternatePhone || '');
+    setEmail(r.email || '');
+    setGender(r.gender || '');
+    setDateOfBirth(isoToLocalDate(r.dateOfBirth));
+    setBloodGroup(BLOOD_GROUPS.includes(r.bloodGroup) ? r.bloodGroup : '');
+    setFoodPreference(FOOD_OPTIONS.includes(r.foodPreference) ? r.foodPreference : '');
+    if (r.college) {
+      setOccupationType('STUDENT');
+      setCollege(r.college);
+      const occ = r.occupation || '';
+      setOccupation(occ === 'Student' ? '' : occ.startsWith(STUDENT_PREFIX) ? occ.slice(STUDENT_PREFIX.length) : occ);
+    } else if (r.company) {
+      setOccupationType('WORKING');
+      setCompany(r.company);
+      setOccupation(r.occupation || '');
+    } else if (r.occupation) {
+      setOccupationType('OTHER');
+      setOccupation(r.occupation);
+    }
+    setIdProofType(r.idProofType || '');
+    setIdProofNumber(r.idProofNumber || '');
+    setEmergencyName(r.emergencyContact?.name || '');
+    setEmergencyPhone(r.emergencyContact?.phone || '');
+    setEmergencyRelation(r.emergencyContact?.relation || '');
+    const vehicle = Array.isArray(r.vehicleDetails) ? r.vehicleDetails[0] : null;
+    if (vehicle) {
+      setHasVehicle(true);
+      setVehicleType(vehicle.type || '');
+      setVehicleNumber(vehicle.number || '');
+      setVehicleModel(vehicle.model || '');
+    }
+    setParkingSlot(r.parkingSlot || '');
+    setDepositAmount(Number(r.depositAmount) ? String(Number(r.depositAmount)) : '');
+    setAdvanceRent(Number(r.advanceRent) ? String(Number(r.advanceRent)) : '');
+    setCheckInDate(isoToLocalDate(r.checkInDate) || toLocalDate(new Date()));
+    setNotes(r.notes || '');
+  }, [existing]);
+
+  // Building → floor → room → bed, all from the backend.
+  const buildingsQ = useQuery({
+    queryKey: ['buildings-list'],
+    queryFn: async () => (await api.get('/tenant/buildings', { params: { limit: 100 } })).data,
+  });
+  const buildings = buildingsQ.data?.data || [];
+
+  const floorsQ = useQuery({
+    queryKey: ['floors', selectedBuilding],
+    queryFn: async () => (await api.get('/tenant/floors', { params: { buildingId: selectedBuilding, limit: 100 } })).data,
+    enabled: !!selectedBuilding,
+  });
+  const floors = floorsQ.data?.data || [];
+
+  const roomsQ = useQuery({
+    queryKey: ['rooms', selectedFloor],
+    queryFn: async () => (await api.get('/tenant/rooms', { params: { floorId: selectedFloor, limit: 100 } })).data,
+    enabled: !!selectedFloor,
+  });
+  const rooms = (roomsQ.data?.data || []).map((r) => ({ ...r, name: r.name || `Room ${r.number}` }));
+
+  const bedsQ = useQuery({
+    queryKey: ['beds', selectedRoom, 'AVAILABLE'],
+    queryFn: async () =>
+      (await api.get('/tenant/beds', { params: { roomId: selectedRoom, status: 'AVAILABLE', limit: 100 } })).data,
+    enabled: !!selectedRoom,
+  });
+  const beds = (bedsQ.data?.data || []).map((b) => ({
+    ...b,
+    name: Number(b.rentAmount) > 0 ? `Bed ${b.label} • ${formatINR(b.rentAmount)}/mo` : `Bed ${b.label}`,
+  }));
+  const chosenBed = beds.find((b) => b.id === selectedBed);
+
+  const selectBuilding = (id) => {
+    setSelectedBuilding(id);
+    setSelectedFloor('');
+    setSelectedRoom('');
+    setSelectedBed('');
+  };
+  const selectFloor = (id) => {
+    setSelectedFloor(id);
+    setSelectedRoom('');
+    setSelectedBed('');
+  };
+  const selectRoom = (id) => {
+    setSelectedRoom(id);
+    setSelectedBed('');
+  };
+
+  const ensureMediaPermission = async () => {
+    const { granted } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!granted) Alert.alert('Permission needed', 'Allow photo access in Settings to attach images.');
+    return granted;
+  };
+
   const pickProfileImage = async () => {
+    if (!(await ensureMediaPermission())) return;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.7,
       allowsEditing: true,
       aspect: [1, 1],
     });
-    if (!result.canceled && result.assets?.[0]) setProfileImage(result.assets[0].uri);
+    if (!result.canceled && result.assets?.[0]) setProfileImage(result.assets[0]);
   };
 
   const pickIdProof = async () => {
+    if (!(await ensureMediaPermission())) return;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsMultipleSelection: true,
       quality: 0.7,
     });
-    if (!result.canceled && result.assets) {
-      setIdProofImages([...idProofImages, ...result.assets.map((a) => a.uri)]);
-    }
+    if (!result.canceled && result.assets) setIdProofImages((prev) => [...prev, ...result.assets]);
   };
 
-  // Location APIs with automatic fallback to local blocks so selection never dead-ends
-  const { data: buildingsData } = useQuery({
-    queryKey: ['buildings-list'],
-    queryFn: async () => (await api.get('/tenant/buildings', { params: { limit: 100 } })).data,
-  });
-  const apiBuildings = buildingsData?.data || [];
-  const buildings = apiBuildings.length > 0 ? apiBuildings : LOCAL_HIERARCHY.buildings;
-
-  const { data: floorsData, isLoading: floorsLoading } = useQuery({
-    queryKey: ['floors', selectedBuilding],
-    queryFn: async () => {
-      try {
-        return (await api.get(`/tenant/buildings/${selectedBuilding}/floors`, { params: { limit: 100 } })).data;
-      } catch {
-        return (await api.get('/tenant/floors', { params: { buildingId: selectedBuilding, limit: 100 } })).data;
-      }
-    },
-    enabled: !!selectedBuilding && apiBuildings.length > 0,
-  });
-  const apiFloors = floorsData?.data || [];
-  const floors =
-    apiBuildings.length > 0
-      ? apiFloors
-      : LOCAL_HIERARCHY.floors[selectedBuilding] || LOCAL_HIERARCHY.floors['block-a'];
-
-  const { data: roomsData, isLoading: roomsLoading } = useQuery({
-    queryKey: ['rooms', selectedFloor],
-    queryFn: async () => {
-      try {
-        return (await api.get(`/tenant/floors/${selectedFloor}/rooms`, { params: { limit: 100 } })).data;
-      } catch {
-        return (await api.get('/tenant/rooms', { params: { floorId: selectedFloor, limit: 100 } })).data;
-      }
-    },
-    enabled: !!selectedFloor && apiBuildings.length > 0,
-  });
-  const apiRooms = roomsData?.data || [];
-  const rooms =
-    apiBuildings.length > 0
-      ? apiRooms
-      : LOCAL_HIERARCHY.rooms[selectedFloor] || LOCAL_HIERARCHY.rooms['a-f1'];
-
-  const { data: bedsData, isLoading: bedsLoading } = useQuery({
-    queryKey: ['beds', selectedRoom],
-    queryFn: async () => {
-      try {
-        return (await api.get(`/tenant/rooms/${selectedRoom}/beds`, { params: { limit: 100 } })).data;
-      } catch {
-        return (await api.get('/tenant/beds', { params: { roomId: selectedRoom, limit: 100 } })).data;
-      }
-    },
-    enabled: !!selectedRoom && apiBuildings.length > 0,
-  });
-  const apiBeds = (bedsData?.data || []).filter((b) => b.status !== 'OCCUPIED');
-  const beds = apiBuildings.length > 0 ? apiBeds : LOCAL_HIERARCHY.beds;
-
-  useEffect(() => {
-    if (apiBuildings.length > 0) {
-      setSelectedFloor('');
-      setSelectedRoom('');
-      setSelectedBed('');
-    }
-  }, [selectedBuilding]);
+  const removeIdProof = (uri) => setIdProofImages((prev) => prev.filter((a) => a.uri !== uri));
 
   const validate = () => {
     const e = {};
-    const missingLabels = [];
-
-    if (!firstName.trim()) {
-      e.firstName = 'First name is required';
-      missingLabels.push('First Name');
-    }
-    if (!lastName.trim()) {
-      e.lastName = 'Last name is required';
-      missingLabels.push('Last Name');
-    }
-    if (!phone.trim()) {
-      e.phone = '10-digit mobile number is required';
-      missingLabels.push('Phone Number');
-    } else if (!/^[6-9]\d{9}$/.test(phone.trim())) {
-      e.phone = 'Enter a valid 10-digit Indian mobile number';
-      missingLabels.push('Valid 10-digit Phone');
-    }
-    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      e.email = 'Invalid email format';
-      missingLabels.push('Valid Email');
-    }
-    if (!gender) {
-      e.gender = 'Select gender';
-      missingLabels.push('Gender');
-    }
-    if (!dateOfBirth) {
-      e.dateOfBirth = 'Select date of birth';
-      missingLabels.push('Date of Birth');
-    }
-    if (!selectedBed) {
-      e.bed = 'Select Building → Floor → Room → Bed';
-      missingLabels.push('Bed Assignment');
-    }
-    if (!occupationType) {
-      e.occupationType = 'Select occupation type';
-      missingLabels.push('Occupation Type');
-    }
-    if (occupationType === 'WORKING' && !company.trim()) {
-      e.company = 'Company name is required';
-      missingLabels.push('Company');
-    }
-    if (occupationType === 'STUDENT' && !college.trim()) {
-      e.college = 'College name is required';
-      missingLabels.push('College / University');
-    }
-    if (emergencyPhone.trim() && emergencyPhone.trim() === phone.trim()) {
-      e.emergencyPhone = 'Cannot match resident phone';
-      missingLabels.push('Emergency Phone (must differ)');
-    }
-    if (hasVehicle && !vehicleType) {
-      e.vehicleType = 'Select vehicle type';
-      missingLabels.push('Vehicle Type');
-    }
-    if (hasVehicle && !vehicleNumber.trim()) {
-      e.vehicleNumber = 'Enter vehicle registration number';
-      missingLabels.push('Vehicle Number');
-    }
-    if (!checkInDate) {
-      e.checkInDate = 'Select check-in date';
-      missingLabels.push('Check-in Date');
-    }
+    if (!firstName.trim()) e.firstName = 'First name is required';
+    if (!lastName.trim()) e.lastName = 'Last name is required';
+    if (!PHONE_RE.test(phone.trim())) e.phone = 'Enter a valid 10-digit mobile number';
+    if (alternatePhone.trim() && !PHONE_RE.test(alternatePhone.trim())) e.alternatePhone = 'Enter a valid 10-digit mobile number';
+    if (alternatePhone.trim() && alternatePhone.trim() === phone.trim()) e.alternatePhone = 'Must differ from the main phone';
+    if (email.trim() && !EMAIL_RE.test(email.trim())) e.email = 'Invalid email address';
+    if (!gender) e.gender = 'Select gender';
+    if (!isEdit && !selectedBed) e.bed = 'Select building, floor, room and bed';
+    if (occupationType === 'WORKING' && !company.trim()) e.company = 'Company name is required';
+    if (occupationType === 'STUDENT' && !college.trim()) e.college = 'College name is required';
+    if (idProofNumber.trim() && !idProofType) e.idProofType = 'Select the ID proof type';
+    if (emergencyPhone.trim() && !PHONE_RE.test(emergencyPhone.trim())) e.emergencyPhone = 'Enter a valid 10-digit mobile number';
+    if (emergencyPhone.trim() && emergencyPhone.trim() === phone.trim()) e.emergencyPhone = 'Must differ from the resident phone';
+    if (hasVehicle && !vehicleType) e.vehicleType = 'Select vehicle type';
+    if (hasVehicle && !vehicleNumber.trim()) e.vehicleNumber = 'Enter the registration number';
+    if (depositAmount && !(Number(depositAmount) >= 0)) e.depositAmount = 'Enter a valid amount';
+    if (advanceRent && !(Number(advanceRent) >= 0)) e.advanceRent = 'Enter a valid amount';
+    if (!checkInDate) e.checkInDate = 'Select check-in date';
 
     setErrors(e);
-    if (missingLabels.length > 0) {
-      Alert.alert(
-        'Missing Required Fields',
-        `Please complete:\n• ${missingLabels.join('\n• ')}`
-      );
+    const messages = Object.values(e);
+    if (messages.length) {
+      Alert.alert('Please fix these fields', `• ${messages.join('\n• ')}`);
       return false;
     }
     return true;
   };
 
+  // Body matches createResidentSchema exactly; unknown keys would be stripped by the backend.
+  const buildBody = () => {
+    const body = {
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      phone: phone.trim(),
+      gender,
+      bedId: selectedBed,
+      depositAmount: depositAmount ? Number(depositAmount) : 0,
+      advanceRent: advanceRent ? Number(advanceRent) : 0,
+      checkInDate: toIsoDate(checkInDate),
+    };
+    if (alternatePhone.trim()) body.alternatePhone = alternatePhone.trim();
+    if (email.trim()) body.email = email.trim().toLowerCase();
+    if (dateOfBirth) body.dateOfBirth = toIsoDate(dateOfBirth);
+    if (bloodGroup) body.bloodGroup = bloodGroup;
+    if (foodPreference) body.foodPreference = foodPreference;
+    if (occupationType === 'WORKING') {
+      body.company = company.trim();
+      if (occupation.trim()) body.occupation = occupation.trim();
+    } else if (occupationType === 'STUDENT') {
+      body.college = college.trim();
+      body.occupation = occupation.trim() ? `Student • ${occupation.trim()}` : 'Student';
+    } else if (occupationType === 'OTHER' && occupation.trim()) {
+      body.occupation = occupation.trim();
+    }
+    if (idProofType) body.idProofType = idProofType;
+    if (idProofNumber.trim()) body.idProofNumber = idProofNumber.trim().toUpperCase();
+    if (emergencyName.trim() || emergencyPhone.trim()) {
+      body.emergencyContact = {
+        name: emergencyName.trim(),
+        phone: emergencyPhone.trim(),
+        relation: emergencyRelation.trim(),
+      };
+    }
+    if (hasVehicle) {
+      const vehicle = { type: vehicleType, number: vehicleNumber.trim().toUpperCase() };
+      if (vehicleModel.trim()) vehicle.model = vehicleModel.trim();
+      body.vehicleDetails = [vehicle];
+      if (parkingSlot.trim()) body.parkingSlot = parkingSlot.trim();
+    }
+    if (notes.trim()) body.notes = notes.trim();
+    return body;
+  };
+
+  // PUT /tenant/residents/:id writes the body straight to the database, so send only real
+  // resident columns. Cleared text fields become null; JSON columns fall back to {} / [].
+  // The bed is never changed here: moving beds must go through the backend's transfer flow.
+  const buildUpdateBody = () => {
+    const created = buildBody();
+    const orNull = (v) => (v === undefined || v === '' ? null : v);
+    return {
+      firstName: created.firstName,
+      lastName: created.lastName,
+      phone: created.phone,
+      gender: created.gender,
+      alternatePhone: orNull(created.alternatePhone),
+      email: orNull(created.email),
+      dateOfBirth: orNull(created.dateOfBirth),
+      bloodGroup: orNull(created.bloodGroup),
+      foodPreference: orNull(created.foodPreference),
+      occupation: orNull(created.occupation),
+      company: orNull(created.company),
+      college: orNull(created.college),
+      idProofType: orNull(created.idProofType),
+      idProofNumber: orNull(created.idProofNumber),
+      emergencyContact: created.emergencyContact || {},
+      vehicleDetails: created.vehicleDetails || [],
+      parkingSlot: orNull(created.parkingSlot),
+      depositAmount: created.depositAmount,
+      advanceRent: created.advanceRent,
+      checkInDate: created.checkInDate,
+      notes: orNull(created.notes),
+    };
+  };
+
+  const uploadDocument = async (residentId, asset, name, entityType) => {
+    const fd = new FormData();
+    fd.append('file', fileFromAsset(asset, name));
+    fd.append('residentId', residentId);
+    fd.append('entityType', entityType);
+    fd.append('entityId', residentId);
+    fd.append('name', name);
+    const res = await api.post('/tenant/documents/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+    return res.data.data;
+  };
+
+  // Uploads photos after the resident exists. Returns the labels of any that failed.
+  const uploadAttachments = async (residentId) => {
+    const failed = [];
+    if (profileImage) {
+      try {
+        const doc = await uploadDocument(residentId, profileImage, 'Profile photo', 'resident_photo');
+        await api.put(`/tenant/residents/${residentId}`, { profilePhoto: doc.url });
+      } catch (err) {
+        failed.push(`Profile photo (${apiErrorMessage(err)})`);
+      }
+    }
+    for (let i = 0; i < idProofImages.length; i += 1) {
+      try {
+        await uploadDocument(residentId, idProofImages[i], `ID proof ${i + 1}`, 'resident_id_proof');
+      } catch (err) {
+        failed.push(`ID proof ${i + 1} (${apiErrorMessage(err)})`);
+      }
+    }
+    return failed;
+  };
+
   const createMutation = useMutation({
-    mutationFn: async (formData) =>
-      (await api.post('/tenant/residents', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['residents'] });
-      logAction?.('ADD_RESIDENT_SUCCESS', { name: `${firstName} ${lastName}`, room: selectedRoom, bed: selectedBed });
-      Alert.alert('Success', 'Resident added successfully!', [{ text: 'OK', onPress: () => navigation.goBack() }]);
+    mutationFn: async (body) => {
+      const resident = (await api.post('/tenant/residents', body)).data.data;
+      const failedUploads = await uploadAttachments(resident.id);
+      return { resident, failedUploads };
+    },
+    onSuccess: ({ resident, failedUploads }) => {
+      logAction?.('ADD_RESIDENT_SUCCESS', { id: resident.id });
+      ['residents', 'beds', 'bed-map', 'building-stats', 'tenant-dashboard', 'rooms'].forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      );
+      const name = `${resident.firstName} ${resident.lastName}`;
+      const message = failedUploads.length
+        ? `${name} was added, but these attachments could not be uploaded:\n• ${failedUploads.join('\n• ')}`
+        : `${name} was added successfully.`;
+      Alert.alert('Resident added', message, [
+        { text: 'View Profile', onPress: () => navigation.replace('ResidentDetail', { id: resident.id }) },
+      ]);
     },
     onError: (err) => {
-      const msg = err.response?.data?.message || 'Failed to add resident on server';
-      Alert.alert('Server Error', msg);
+      const fieldErrors = err.response?.data?.errors;
+      const details = Array.isArray(fieldErrors) && fieldErrors.length
+        ? `\n\n${fieldErrors.map((f) => `• ${f.field.replace(/^body\./, '')}: ${f.message}`).join('\n')}`
+        : '';
+      Alert.alert('Could not add resident', `${apiErrorMessage(err)}${details}`);
     },
   });
 
+  const updateMutation = useMutation({
+    mutationFn: async (body) => {
+      const resident = (await api.put(`/tenant/residents/${residentId}`, body)).data.data;
+      const failedUploads = await uploadAttachments(residentId);
+      return { resident, failedUploads };
+    },
+    onSuccess: ({ resident, failedUploads }) => {
+      logAction?.('EDIT_RESIDENT_SUCCESS', { id: residentId });
+      ['residents', 'resident-detail', 'resident', 'tenant-dashboard'].forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      );
+      const name = `${resident.firstName} ${resident.lastName}`;
+      const message = failedUploads.length
+        ? `${name} was updated, but these attachments could not be uploaded:\n• ${failedUploads.join('\n• ')}`
+        : `${name} was updated.`;
+      Alert.alert('Changes saved', message, [{ text: 'OK', onPress: () => navigation.goBack() }]);
+    },
+    onError: (err) => Alert.alert('Could not save changes', apiErrorMessage(err)),
+  });
+
   const handleSubmit = () => {
-    if (!validate()) return;
-    const fd = new FormData();
-    fd.append('firstName', firstName.trim());
-    fd.append('lastName', lastName.trim());
-    fd.append('phone', phone.trim());
-    if (email.trim()) fd.append('email', email.trim());
-    fd.append('gender', gender);
-    fd.append('dateOfBirth', dateOfBirth);
-    if (bloodGroup) fd.append('bloodGroup', bloodGroup);
-    if (foodPreference) fd.append('foodPreference', foodPreference);
-    if (identificationMark.trim()) fd.append('identificationMark', identificationMark.trim());
-    fd.append('bedId', selectedBed);
-    fd.append('occupationType', occupationType);
-    if (occupation.trim()) fd.append('occupation', occupation.trim());
-    if (company.trim()) fd.append('company', company.trim());
-    if (college.trim()) fd.append('college', college.trim());
-    if (idProofType) fd.append('idProofType', idProofType);
-    if (idProofNumber.trim()) fd.append('idProofNumber', idProofNumber.trim());
-    if (emergencyName.trim()) fd.append('emergencyContact[name]', emergencyName.trim());
-    if (emergencyPhone.trim()) fd.append('emergencyContact[phone]', emergencyPhone.trim());
-    if (emergencyRelation.trim()) fd.append('emergencyContact[relation]', emergencyRelation.trim());
-    fd.append('hasVehicle', String(hasVehicle));
-    if (hasVehicle) {
-      fd.append('vehicle[type]', vehicleType);
-      fd.append('vehicle[number]', vehicleNumber.trim());
-      if (vehicleModel.trim()) fd.append('vehicle[model]', vehicleModel.trim());
-    }
-    if (depositAmount) fd.append('depositAmount', depositAmount);
-    if (advanceRent) fd.append('advanceRent', advanceRent);
-    fd.append('checkInDate', checkInDate);
-    if (notes.trim()) fd.append('notes', notes.trim());
-    if (profileImage) {
-      const ext = profileImage.split('.').pop();
-      fd.append('profileImage', { uri: profileImage, name: `profile.${ext}`, type: `image/${ext}` });
-    }
-    idProofImages.forEach((uri, i) => {
-      const ext = uri.split('.').pop();
-      fd.append('idProofDocuments', { uri, name: `id_${i}.${ext}`, type: `image/${ext}` });
-    });
-    createMutation.mutate(fd);
+    if (createMutation.isPending || updateMutation.isPending || !validate()) return;
+    if (isEdit) updateMutation.mutate(buildUpdateBody());
+    else createMutation.mutate(buildBody());
   };
 
-  const renderChipList = (items, selectedId, onSelect, labelKey = 'name') => (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+  const renderChipList = (items, selectedId, onSelect) => (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {items.map((item) => {
         const active = selectedId === item.id;
         return (
@@ -484,14 +562,8 @@ export default function AddResidentScreen({ navigation, route }) {
             ]}
             onPress={() => onSelect(item.id)}
           >
-            <Text
-              style={[
-                styles.chipText,
-                { color: colors.textSecondary },
-                active && { color: '#090D16', fontWeight: '700' },
-              ]}
-            >
-              {item[labelKey]}
+            <Text style={[styles.chipText, { color: colors.textSecondary }, active && { color: '#0A0A0A', fontWeight: '700' }]}>
+              {item.name}
             </Text>
           </TouchableOpacity>
         );
@@ -499,145 +571,192 @@ export default function AddResidentScreen({ navigation, route }) {
     </ScrollView>
   );
 
+  const renderLevel = (label, q, items, selectedId, onSelect, emptyText) => (
+    <>
+      <Text style={[styles.label, { color: colors.textSecondary, marginTop: 12 }]}>
+        {label} <Text style={{ color: colors.danger }}>*</Text>
+      </Text>
+      {q.isLoading ? (
+        <ActivityIndicator color={colors.primary} style={{ alignSelf: 'flex-start' }} />
+      ) : q.isError ? (
+        <Text style={[styles.errorText, { color: colors.danger }]}>{apiErrorMessage(q.error)}</Text>
+      ) : items.length === 0 ? (
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>{emptyText}</Text>
+      ) : (
+        renderChipList(items, selectedId, onSelect)
+      )}
+    </>
+  );
+
+  const submitting = createMutation.isPending || updateMutation.isPending;
+
+  if (isEdit && existingQ.isLoading) {
+    return (
+      <View style={[styles.container, styles.centered, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+  if (isEdit && existingQ.isError) {
+    return (
+      <View style={[styles.container, styles.centered, { backgroundColor: colors.background }]}>
+        <Text style={[styles.errorText, { color: colors.danger }]}>{apiErrorMessage(existingQ.error)}</Text>
+      </View>
+    );
+  }
+
+  const currentBed = existing?.bed;
+  const currentBedLabel = currentBed
+    ? [currentBed.room?.floor?.building?.name, currentBed.room?.floor?.name, currentBed.room?.name, `Bed ${currentBed.label}`]
+        .filter(Boolean)
+        .join(' → ')
+    : 'No bed assigned';
+
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={{ padding: 16, paddingBottom: 44 }}
+      keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      {/* Profile Photo */}
-      <TouchableOpacity style={styles.photoSection} onPress={pickProfileImage}>
-        {profileImage ? (
-          <Image source={{ uri: profileImage }} style={[styles.photoCircle, { borderColor: colors.primary }]} />
+      <TouchableOpacity style={styles.photoSection} onPress={pickProfileImage} disabled={submitting}>
+        {profileImage || existing?.profilePhoto ? (
+          <Image
+            source={{ uri: profileImage ? profileImage.uri : existing.profilePhoto }}
+            style={[styles.photoCircle, { borderColor: colors.primary }]}
+          />
         ) : (
           <View style={[styles.photoCircle, { borderColor: colors.primary, backgroundColor: colors.surface }]}>
             <Ionicons name="camera-outline" size={28} color={colors.primary} />
           </View>
         )}
-        <Text style={[styles.photoLabel, { color: colors.primary }]}>Add Photo</Text>
+        <Text style={[styles.photoLabel, { color: colors.primary }]}>
+          {profileImage || existing?.profilePhoto ? 'Change Photo' : 'Add Photo'}
+        </Text>
       </TouchableOpacity>
 
-      {/* Personal Information */}
       <SectionHeader title="Personal Information" icon="person-outline" colors={colors} />
       <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
-            <FormInput label="First Name" value={firstName} onChangeText={setFirstName} required error={errors.firstName} colors={colors} />
+            <FormInput label="First Name" value={firstName} onChangeText={setFirstName} required error={errors.firstName} autoCapitalize="words" colors={colors} />
           </View>
           <View style={{ flex: 1 }}>
-            <FormInput label="Last Name" value={lastName} onChangeText={setLastName} required error={errors.lastName} colors={colors} />
+            <FormInput label="Last Name" value={lastName} onChangeText={setLastName} required error={errors.lastName} autoCapitalize="words" colors={colors} />
           </View>
         </View>
         <FormInput
           label="Phone"
           value={phone}
-          onChangeText={setPhone}
-          placeholder="9876543210"
+          onChangeText={(t) => setPhone(t.replace(/\D/g, ''))}
+          placeholder="10-digit mobile number"
           keyboardType="phone-pad"
           required
           maxLength={10}
           error={errors.phone}
           colors={colors}
         />
-        <FormInput label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" error={errors.email} colors={colors} />
+        <FormInput
+          label="Alternate Phone"
+          value={alternatePhone}
+          onChangeText={(t) => setAlternatePhone(t.replace(/\D/g, ''))}
+          keyboardType="phone-pad"
+          maxLength={10}
+          error={errors.alternatePhone}
+          colors={colors}
+        />
+        <FormInput label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" error={errors.email} colors={colors} />
         <ChipPicker label="Gender" options={GENDER_OPTIONS} selected={gender} onSelect={setGender} required error={errors.gender} colors={colors} />
-        <DateField label="Date of Birth" value={dateOfBirth} onChange={setDateOfBirth} required error={errors.dateOfBirth} colors={colors} maxDate={new Date()} />
-        <ChipPicker label="Blood Group" options={BLOOD_GROUPS} selected={bloodGroup} onSelect={setBloodGroup} colors={colors} />
+        <DateField label="Date of Birth" value={dateOfBirth} onChange={setDateOfBirth} colors={colors} maxDate={new Date()} />
+        <ChipPicker label="Blood Group" options={BLOOD_GROUPS} labels={BLOOD_LABELS} selected={bloodGroup} onSelect={setBloodGroup} colors={colors} />
         <ChipPicker label="Food Preference" options={FOOD_OPTIONS} selected={foodPreference} onSelect={setFoodPreference} colors={colors} />
-        <FormInput label="Identification Mark" value={identificationMark} onChangeText={setIdentificationMark} placeholder="e.g. Mole on left cheek" colors={colors} />
       </View>
 
-      {/* Bed Assignment */}
       <SectionHeader title="Bed Assignment" icon="bed-outline" colors={colors} />
       <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        {errors.bed && <Text style={[styles.errorText, { color: colors.danger, marginBottom: 8 }]}>{errors.bed}</Text>}
-        <Text style={[styles.label, { color: colors.textSecondary }]}>Building *</Text>
-        {renderChipList(buildings, selectedBuilding, (id) => {
-          setSelectedBuilding(id);
-          if (apiBuildings.length === 0) {
-            const firstFloor = (LOCAL_HIERARCHY.floors[id] || [])[0]?.id || '';
-            const firstRoom = (LOCAL_HIERARCHY.rooms[firstFloor] || [])[0]?.id || '';
-            setSelectedFloor(firstFloor);
-            setSelectedRoom(firstRoom);
-            setSelectedBed('B3');
-          }
-        })}
-
-        {selectedBuilding ? (
+        {isEdit ? (
           <>
-            <Text style={[styles.label, { color: colors.textSecondary, marginTop: 12 }]}>
-              Floor *{floorsLoading && ' (loading...)'}
+            <Text style={[styles.label, { color: colors.textSecondary }]}>Current bed</Text>
+            <Text style={[styles.currentBed, { color: colors.textPrimary }]}>{currentBedLabel}</Text>
+            <Text style={[styles.hint, { color: colors.textSecondary, marginTop: 6 }]}>
+              The bed can't be changed here. Use Check Out on the profile to free it.
             </Text>
-            {renderChipList(floors, selectedFloor, (id) => {
-              setSelectedFloor(id);
-              if (apiBuildings.length === 0) {
-                const firstRoom = (LOCAL_HIERARCHY.rooms[id] || [])[0]?.id || '';
-                setSelectedRoom(firstRoom);
-                setSelectedBed('B3');
-              }
-            })}
           </>
-        ) : null}
-
-        {selectedFloor ? (
+        ) : (
           <>
-            <Text style={[styles.label, { color: colors.textSecondary, marginTop: 12 }]}>
-              Room *{roomsLoading && ' (loading...)'}
-            </Text>
-            {renderChipList(rooms, selectedRoom, setSelectedRoom)}
+            {errors.bed ? <Text style={[styles.errorText, { color: colors.danger, marginBottom: 4 }]}>{errors.bed}</Text> : null}
+            {renderLevel('Building', buildingsQ, buildings, selectedBuilding, selectBuilding, 'No buildings found. Add one from the web portal first.')}
+            {selectedBuilding ? renderLevel('Floor', floorsQ, floors, selectedFloor, selectFloor, 'No floors in this building.') : null}
+            {selectedFloor ? renderLevel('Room', roomsQ, rooms, selectedRoom, selectRoom, 'No rooms on this floor.') : null}
+            {selectedRoom ? renderLevel('Bed (vacant)', bedsQ, beds, selectedBed, setSelectedBed, 'No vacant beds in this room.') : null}
+            {chosenBed && Number(chosenBed.rentAmount) > 0 ? (
+              <Text style={[styles.hint, { color: colors.primary, marginTop: 10 }]}>
+                Monthly rent for this bed: {formatINR(chosenBed.rentAmount)}
+              </Text>
+            ) : null}
           </>
-        ) : null}
-
-        {selectedRoom ? (
-          <>
-            <Text style={[styles.label, { color: colors.textSecondary, marginTop: 12 }]}>
-              Bed (available) *{bedsLoading && ' (loading...)'}
-            </Text>
-            {renderChipList(beds, selectedBed, setSelectedBed, 'label')}
-          </>
-        ) : null}
-      </View>
-
-      {/* Occupation */}
-      <SectionHeader title="Occupation" icon="briefcase-outline" colors={colors} />
-      <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <ChipPicker label="Type" options={OCCUPATION_TYPES} selected={occupationType} onSelect={setOccupationType} required error={errors.occupationType} colors={colors} />
-        {occupationType === 'WORKING' && <FormInput label="Company" value={company} onChangeText={setCompany} required error={errors.company} colors={colors} />}
-        {occupationType === 'WORKING' && <FormInput label="Designation" value={occupation} onChangeText={setOccupation} colors={colors} />}
-        {occupationType === 'STUDENT' && <FormInput label="College / University" value={college} onChangeText={setCollege} required error={errors.college} colors={colors} />}
-        {occupationType === 'STUDENT' && <FormInput label="Course" value={occupation} onChangeText={setOccupation} colors={colors} />}
-        {occupationType === 'OTHER' && <FormInput label="Description" value={occupation} onChangeText={setOccupation} colors={colors} />}
-      </View>
-
-      {/* ID Proof */}
-      <SectionHeader title="ID Proof" icon="card-outline" colors={colors} />
-      <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <ChipPicker label="Type" options={ID_PROOF_TYPES} selected={idProofType} onSelect={setIdProofType} colors={colors} />
-        <FormInput label="Number" value={idProofNumber} onChangeText={setIdProofNumber} colors={colors} />
-        <TouchableOpacity style={[styles.uploadBtn, { borderColor: colors.primary }]} onPress={pickIdProof}>
-          <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
-          <Text style={[styles.uploadText, { color: colors.primary }]}>Upload ID Proof Images</Text>
-        </TouchableOpacity>
-        {idProofImages.length > 0 && (
-          <Text style={{ fontSize: 11, marginTop: 6, color: colors.textSecondary }}>
-            {idProofImages.length} file(s) selected
-          </Text>
         )}
       </View>
 
-      {/* Emergency Contact */}
-      <SectionHeader title="Emergency Contact" icon="call-outline" colors={colors} />
+      <SectionHeader title="Occupation" icon="briefcase-outline" colors={colors} />
       <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <FormInput label="Name" value={emergencyName} onChangeText={setEmergencyName} colors={colors} />
-        <FormInput label="Phone" value={emergencyPhone} onChangeText={setEmergencyPhone} keyboardType="phone-pad" maxLength={10} error={errors.emergencyPhone} colors={colors} />
-        <FormInput label="Relation" value={emergencyRelation} onChangeText={setEmergencyRelation} placeholder="Father, Mother, Spouse" colors={colors} />
+        <ChipPicker label="Type" options={OCCUPATION_TYPES} selected={occupationType} onSelect={setOccupationType} colors={colors} />
+        {occupationType === 'WORKING' && (
+          <>
+            <FormInput label="Company" value={company} onChangeText={setCompany} required error={errors.company} colors={colors} />
+            <FormInput label="Designation" value={occupation} onChangeText={setOccupation} colors={colors} />
+          </>
+        )}
+        {occupationType === 'STUDENT' && (
+          <>
+            <FormInput label="College / University" value={college} onChangeText={setCollege} required error={errors.college} colors={colors} />
+            <FormInput label="Course" value={occupation} onChangeText={setOccupation} colors={colors} />
+          </>
+        )}
+        {occupationType === 'OTHER' && <FormInput label="Description" value={occupation} onChangeText={setOccupation} colors={colors} />}
       </View>
 
-      {/* Vehicle */}
+      <SectionHeader title="ID Proof" icon="card-outline" colors={colors} />
+      <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <ChipPicker label="Type" options={ID_PROOF_TYPES} selected={idProofType} onSelect={setIdProofType} error={errors.idProofType} colors={colors} />
+        <FormInput label="Number" value={idProofNumber} onChangeText={setIdProofNumber} autoCapitalize="characters" colors={colors} />
+        <TouchableOpacity style={[styles.uploadBtn, { borderColor: colors.primary }]} onPress={pickIdProof} disabled={submitting}>
+          <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
+          <Text style={[styles.uploadText, { color: colors.primary }]}>Attach ID Proof Images</Text>
+        </TouchableOpacity>
+        {idProofImages.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
+            {idProofImages.map((a) => (
+              <View key={a.uri} style={styles.thumbWrap}>
+                <Image source={{ uri: a.uri }} style={styles.thumb} />
+                <TouchableOpacity style={[styles.thumbRemove, { backgroundColor: colors.danger }]} onPress={() => removeIdProof(a.uri)}>
+                  <Ionicons name="close" size={12} color="#fff" />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+
+      <SectionHeader title="Emergency Contact" icon="call-outline" colors={colors} />
+      <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <FormInput label="Name" value={emergencyName} onChangeText={setEmergencyName} autoCapitalize="words" colors={colors} />
+        <FormInput
+          label="Phone"
+          value={emergencyPhone}
+          onChangeText={(t) => setEmergencyPhone(t.replace(/\D/g, ''))}
+          keyboardType="phone-pad"
+          maxLength={10}
+          error={errors.emergencyPhone}
+          colors={colors}
+        />
+        <FormInput label="Relation" value={emergencyRelation} onChangeText={setEmergencyRelation} colors={colors} />
+      </View>
+
       <SectionHeader title="Vehicle" icon="car-outline" colors={colors} />
       <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <View style={styles.toggleRow}>
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Has vehicle?</Text>
+          <Text style={[styles.label, { color: colors.textSecondary, marginBottom: 0 }]}>Has a vehicle?</Text>
           <TouchableOpacity
             style={[
               styles.toggleBtn,
@@ -646,48 +765,40 @@ export default function AddResidentScreen({ navigation, route }) {
             ]}
             onPress={() => setHasVehicle(!hasVehicle)}
           >
-            <Text style={[styles.toggleText, { color: colors.textSecondary }, hasVehicle && { color: '#090D16', fontWeight: '800' }]}>
-              {hasVehicle ? 'YES' : 'NO'}
-            </Text>
+            <Text style={[styles.toggleText, { color: hasVehicle ? '#0A0A0A' : colors.textSecondary }]}>{hasVehicle ? 'Yes' : 'No'}</Text>
           </TouchableOpacity>
         </View>
         {hasVehicle && (
           <>
             <ChipPicker label="Type" options={VEHICLE_TYPES} selected={vehicleType} onSelect={setVehicleType} required error={errors.vehicleType} colors={colors} />
-            <FormInput label="Vehicle Number" value={vehicleNumber} onChangeText={setVehicleNumber} required placeholder="TN 01 AB 1234" error={errors.vehicleNumber} colors={colors} />
-            <FormInput label="Model" value={vehicleModel} onChangeText={setVehicleModel} placeholder="Honda Activa" colors={colors} />
+            <FormInput label="Registration Number" value={vehicleNumber} onChangeText={setVehicleNumber} autoCapitalize="characters" required error={errors.vehicleNumber} colors={colors} />
+            <FormInput label="Model" value={vehicleModel} onChangeText={setVehicleModel} colors={colors} />
+            <FormInput label="Parking Slot" value={parkingSlot} onChangeText={setParkingSlot} colors={colors} />
           </>
         )}
       </View>
 
-      {/* Payment */}
-      <SectionHeader title="Payment" icon="wallet-outline" colors={colors} />
+      <SectionHeader title="Check-in & Payment" icon="wallet-outline" colors={colors} />
       <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <FormInput label="Deposit (₹)" value={depositAmount} onChangeText={setDepositAmount} keyboardType="numeric" colors={colors} />
-        <FormInput label="Advance Rent (₹)" value={advanceRent} onChangeText={setAdvanceRent} keyboardType="numeric" colors={colors} />
         <DateField label="Check-in Date" value={checkInDate} onChange={setCheckInDate} required error={errors.checkInDate} colors={colors} />
+        <View style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <FormInput label="Deposit (₹)" value={depositAmount} onChangeText={(t) => setDepositAmount(t.replace(/[^\d.]/g, ''))} keyboardType="numeric" error={errors.depositAmount} colors={colors} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <FormInput label="Advance Rent (₹)" value={advanceRent} onChangeText={(t) => setAdvanceRent(t.replace(/[^\d.]/g, ''))} keyboardType="numeric" error={errors.advanceRent} colors={colors} />
+          </View>
+        </View>
+        <FormInput label="Notes" value={notes} onChangeText={setNotes} multiline colors={colors} />
       </View>
 
-      {/* Notes */}
-      <SectionHeader title="Notes" icon="document-text-outline" colors={colors} />
-      <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <FormInput label="Additional Notes" value={notes} onChangeText={setNotes} multiline placeholder="Any info..." colors={colors} />
-      </View>
-
-      {/* Submit */}
       <TouchableOpacity
-        style={[styles.submitBtn, { backgroundColor: colors.primary }]}
+        style={[styles.submitBtn, { backgroundColor: colors.primary, opacity: submitting ? 0.6 : 1 }]}
         onPress={handleSubmit}
-        disabled={createMutation.isPending}
+        disabled={submitting}
       >
-        {createMutation.isPending ? (
-          <ActivityIndicator color="#090D16" />
-        ) : (
-          <>
-            <Ionicons name="checkmark-circle-outline" size={18} color="#090D16" />
-            <Text style={styles.submitText}>Add Resident</Text>
-          </>
-        )}
+        {submitting ? <ActivityIndicator color="#0A0A0A" /> : <Ionicons name="checkmark-circle-outline" size={20} color="#0A0A0A" />}
+        <Text style={styles.submitText}>{submitting ? 'Saving...' : isEdit ? 'Save Changes' : 'Add Resident'}</Text>
       </TouchableOpacity>
     </ScrollView>
   );
@@ -695,6 +806,8 @@ export default function AddResidentScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  centered: { alignItems: 'center', justifyContent: 'center', padding: 24 },
+  currentBed: { fontSize: 14, fontWeight: '700' },
   photoSection: { alignItems: 'center', marginBottom: 10 },
   photoCircle: {
     width: 80,
@@ -712,7 +825,9 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8 },
   inputGroup: { marginBottom: 12 },
   label: { fontSize: 12, fontWeight: '600', marginBottom: 5 },
+  hint: { fontSize: 12 },
   input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
+  multiline: { minHeight: 72, textAlignVertical: 'top' },
   dateInput: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   errorText: { fontSize: 11, fontWeight: '600', marginTop: 3 },
   chip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16, marginRight: 6, borderWidth: 1 },
@@ -731,6 +846,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   uploadText: { fontSize: 12, fontWeight: '700' },
+  thumbWrap: { marginRight: 8 },
+  thumb: { width: 64, height: 64, borderRadius: 10 },
+  thumbRemove: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   submitBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -740,5 +867,5 @@ const styles = StyleSheet.create({
     padding: 15,
     marginTop: 18,
   },
-  submitText: { color: '#090D16', fontSize: 15, fontWeight: '800' },
+  submitText: { color: '#0A0A0A', fontSize: 15, fontWeight: '800' },
 });

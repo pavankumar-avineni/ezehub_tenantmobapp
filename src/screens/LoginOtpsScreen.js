@@ -38,14 +38,15 @@ export default function LoginOtpsScreen() {
     return `${min}:${String(sec).padStart(2, '0')}`;
   };
 
+  // The backend sends: "<First> <Last> (<phone>) is trying to login. OTP: <6 digits> (expires in 5 min)"
   const extractOtp = (message) => {
     const match = message?.match(/OTP:\s*(\d{6})/);
-    return match ? match[1] : '------';
+    return match ? match[1] : '';
   };
 
   const extractName = (message) => {
     const match = message?.match(/^(.+?)\s*\(/);
-    return match ? match[1] : 'Resident';
+    return match ? match[1] : message || '';
   };
 
   const extractPhone = (message) => {
@@ -56,7 +57,7 @@ export default function LoginOtpsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.headerCard, { backgroundColor: colors.primary }]}>
-        <Ionicons name="key" size={24} color="#fff" />
+        <Ionicons name="key" size={24} color="#0A0A0A" />
         <View style={{ marginLeft: 12 }}>
           <Text style={styles.headerTitle}>Resident Login OTPs</Text>
           <Text style={styles.headerSub}>Share these codes with residents trying to login</Text>
@@ -111,8 +112,8 @@ export default function LoginOtpsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   headerCard: { margin: 16, marginBottom: 0, borderRadius: 14, padding: 16, flexDirection: 'row', alignItems: 'center' },
-  headerTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  headerSub: { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 2 },
+  headerTitle: { color: '#0A0A0A', fontSize: 16, fontWeight: '700' },
+  headerSub: { color: 'rgba(10,10,10,0.7)', fontSize: 12, marginTop: 2 },
   card: { borderRadius: 14, padding: 16, marginBottom: 12, borderWidth: 1 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
   avatar: { width: 38, height: 38, borderRadius: 19, justifyContent: 'center', alignItems: 'center', marginRight: 10 },
