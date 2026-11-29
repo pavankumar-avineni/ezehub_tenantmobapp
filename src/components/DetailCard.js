@@ -1,21 +1,115 @@
-import { View, Text, StyleSheet } from 'react-native';
+// C:\ezehub\src\components\DetailCard.js
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { LIGHT_THEME } from '../theme/colors';
 
-export function DetailField({ label, value }) {
+export default function DetailCard({
+  title,
+  subtitle,
+  emoji,
+  rightElement,
+  children,
+  onPress,
+  theme = LIGHT_THEME,
+  style,
+}) {
+  const Container = onPress ? TouchableOpacity : View;
+
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
-      <Text style={styles.value}>{value || '-'}</Text>
-    </View>
+    <Container
+      activeOpacity={0.85}
+      onPress={onPress}
+      style={[
+        styles.card,
+        {
+          backgroundColor: theme.surface,
+          borderColor: theme.border,
+        },
+        style,
+      ]}
+    >
+      {(title || subtitle || rightElement) && (
+        <View style={styles.headerRow}>
+          <View style={styles.titleBlock}>
+            {emoji ? (
+              <View
+                style={[
+                  styles.emojiBox,
+                  { backgroundColor: theme.surfaceElevated },
+                ]}
+              >
+                <Text style={styles.emoji}>{emoji}</Text>
+              </View>
+            ) : null}
+            <View style={{ flex: 1 }}>
+              {title ? (
+                <Text
+                  style={[styles.title, { color: theme.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  {title}
+                </Text>
+              ) : null}
+              {subtitle ? (
+                <Text
+                  style={[styles.subtitle, { color: theme.textSecondary }]}
+                  numberOfLines={2}
+                >
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+          {rightElement ? <View>{rightElement}</View> : null}
+        </View>
+      )}
+      {children}
+    </Container>
   );
 }
 
-export function SectionTitle({ title }) {
-  return <Text style={styles.section}>{title}</Text>;
-}
-
 const styles = StyleSheet.create({
-  field: { marginBottom: 12 },
-  label: { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 },
-  value: { fontSize: 14, color: '#1e293b', fontWeight: '500' },
-  section: { fontSize: 12, color: '#2563eb', fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 10, marginTop: 16 },
+  card: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 12,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  titleBlock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 10,
+  },
+  emojiBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emoji: {
+    fontSize: 18,
+  },
+  title: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  subtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
 });
