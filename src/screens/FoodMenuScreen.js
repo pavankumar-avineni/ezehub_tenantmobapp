@@ -1,5 +1,4 @@
-// C:\ezehub\src\screens\FoodMenuScreen.js
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,90 +7,98 @@ import {
   Modal,
   TextInput,
   StyleSheet,
+  Alert,
+  ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import api from '../services/api';
+import { goBackSafe } from '../navigation/goBack';
 import { useTheme } from '../theme/ThemeContext';
 import RevealCard from '../components/RevealCard';
 import StatusBadge from '../components/StatusBadge';
 import { logAction } from '../utils/logger';
+import { apiErrorMessage } from '../utils/format';
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// Index matches the backend's dayOfWeek (0 = Sunday) and the keys of GET /tenant/menu/:buildingId.
+const DAYS = [
+  { key: 'Sunday', short: 'Sun' },
+  { key: 'Monday', short: 'Mon' },
+  { key: 'Tuesday', short: 'Tue' },
+  { key: 'Wednesday', short: 'Wed' },
+  { key: 'Thursday', short: 'Thu' },
+  { key: 'Friday', short: 'Fri' },
+  { key: 'Saturday', short: 'Sat' },
+];
 
-const INITIAL_MENU = {
-  Mon: {
-    breakfast: 'Idli, Medu Vada, Sambar & Coconut Chutney',
-    lunch: 'Steamed Rice, Dal Tadka, Aloo Gobi & Curd',
-    dinner: 'Chapati, Paneer Butter Masala & Jeera Rice',
-  },
-  Tue: {
-    breakfast: 'Masala Dosa, Kara Chutney & Filter Coffee',
-    lunch: 'Sambar Rice, Potato Fry, Papad & Buttermilk',
-    dinner: 'Phulka, Egg Curry / Malai Kofta & Salad',
-  },
-  Wed: {
-    breakfast: 'Pongal, Vadai, Sambar & Ginger Chutney',
-    lunch: 'Veg Pulao, Raita, Gobi Manchurian & Dal',
-    dinner: 'Chapati, Chicken Masala / Kadai Paneer',
-  },
-  Thu: {
-    breakfast: 'Poori Masala & Semiya Kesari',
-    lunch: 'Steamed Rice, Mor Kuzhambu, Beans Poriyal',
-    dinner: 'Parotta, Veg Salna & Curd Rice',
-  },
-  Fri: {
-    breakfast: 'Rava Upma, Coconut Chutney & Boiled Egg',
-    lunch: 'Bisi Bele Bath, Boondi Raita & Chips',
-    dinner: 'Chapati, Chana Masala & Tomato Rice',
-  },
-  Sat: {
-    breakfast: 'Chole Bhature & Sweet Lassi',
-    lunch: 'Lemon Rice, Curd Rice & Aviyal',
-    dinner: 'Ghee Roast Dosa, Sambar & Chutney',
-  },
-  Sun: {
-    breakfast: 'Aloo Paratha, Curd & Pickle',
-    lunch: 'Chicken Biryani / Paneer Biryani, Raita & Bread Halwa',
-    dinner: 'Light Khichdi, Papad & Pickle',
-  },
-};
+// Backend MealType enum, in serving order.
+const MEALS = [
+  { type: 'BREAKFAST', emoji: '🌅', label: 'Breakfast' },
+  { type: 'LUNCH', emoji: '☀️', label: 'Lunch' },
+  { type: 'SNACKS', emoji: '☕', label: 'Snacks' },
+  { type: 'DINNER', emoji: '🌙', label: 'Dinner' },
+];
 
 export default function FoodMenuScreen({ navigation }) {
   const { colors } = useTheme();
-  const [selectedDay, setSelectedDay] = useState('Wed');
-  const [menu, setMenu] = useState(INITIAL_MENU);
+  const queryClient = useQueryClient();
+  const [buildingId, setBuildingId] = useState(null);
+  const [dayIndex, setDayIndex] = useState(new Date().getDay());
   const [editingMeal, setEditingMeal] = useState(null);
   const [draftText, setDraftText] = useState('');
 
-  const openEditor = (mealKey) => {
-    setEditingMeal(mealKey);
-    setDraftText(menu[selectedDay][mealKey]);
+  const buildingsQ = useQuery({
+    queryKey: ['buildings-list'],
+    queryFn: async () => (await api.get('/tenant/buildings', { params: { limit: 100 } })).data,
+  });
+  const buildings = buildingsQ.data?.data || [];
+
+  useEffect(() => {
+    if (!buildingId && buildings.length) setBuildingId(buildings[0].id);
+  }, [buildings, buildingId]);
+
+  const menuQ = useQuery({
+    queryKey: ['food-menu', buildingId],
+    queryFn: async () => (await api.get(`/tenant/menu/${buildingId}`)).data.data,
+    enabled: !!buildingId,
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async (body) => (await api.post('/tenant/menu', body)).data,
+    onSuccess: (_res, body) => {
+      logAction?.('UPDATE_FOOD_MENU', { day: body.dayOfWeek, meal: body.mealType });
+      queryClient.invalidateQueries({ queryKey: ['food-menu', buildingId] });
+      setEditingMeal(null);
+    },
+    onError: (err) => Alert.alert('Save failed', apiErrorMessage(err)),
+  });
+
+  const dayRows = menuQ.data?.[DAYS[dayIndex].key] || [];
+  const itemsFor = (mealType) => {
+    const row = dayRows.find((m) => m.mealType === mealType);
+    return Array.isArray(row?.items) ? row.items : [];
+  };
+
+  const openEditor = (mealType) => {
+    setEditingMeal(mealType);
+    setDraftText(itemsFor(mealType).join(', '));
   };
 
   const saveMeal = () => {
-    if (!editingMeal || !draftText.trim()) return;
-    setMenu((prev) => ({
-      ...prev,
-      [selectedDay]: {
-        ...prev[selectedDay],
-        [editingMeal]: draftText.trim(),
-      },
-    }));
-    logAction?.('UPDATE_FOOD_MENU', { day: selectedDay, meal: editingMeal, dish: draftText.trim() });
-    setEditingMeal(null);
+    if (!editingMeal) return;
+    const items = draftText.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!items.length) return Alert.alert('No items', 'Enter at least one dish, separated by commas.');
+    saveMutation.mutate({ buildingId, dayOfWeek: dayIndex, mealType: editingMeal, items });
   };
 
-  const dayMenu = menu[selectedDay];
-  const meals = [
-    { key: 'breakfast', emoji: '🌅', label: 'Breakfast', time: '7:30 AM – 9:30 AM', dish: dayMenu.breakfast },
-    { key: 'lunch', emoji: '☀️', label: 'Lunch', time: '12:30 PM – 2:30 PM', dish: dayMenu.lunch },
-    { key: 'dinner', emoji: '🌙', label: 'Dinner', time: '7:30 PM – 9:30 PM', dish: dayMenu.dinner },
-  ];
+  const editingLabel = MEALS.find((m) => m.type === editingMeal)?.label || '';
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={() => navigation.goBack()}
+          onPress={() => goBackSafe(navigation)}
           style={[styles.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
         >
           <Text style={[styles.backText, { color: colors.textPrimary }]}>←</Text>
@@ -100,66 +107,108 @@ export default function FoodMenuScreen({ navigation }) {
         <View style={{ width: 38 }} />
       </View>
 
-      {/* Day Pills */}
-      <View style={styles.dayStrip}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayScroll}>
-          {DAYS.map((day) => {
-            const active = day === selectedDay;
-            return (
-              <TouchableOpacity
-                key={day}
-                onPress={() => setSelectedDay(day)}
-                style={[
-                  styles.dayPill,
-                  {
-                    backgroundColor: active ? colors.primary : colors.surface,
-                    borderColor: active ? colors.primary : colors.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.dayText, { color: active ? '#090D16' : colors.textPrimary }]}>{day}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {meals.map((meal, idx) => (
-          <RevealCard key={`${selectedDay}-${meal.key}`} delay={idx * 65}>
-            <View style={[styles.mealCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={styles.mealTop}>
-                <View style={styles.mealTitleRow}>
-                  <Text style={{ fontSize: 22 }}>{meal.emoji}</Text>
-                  <View>
-                    <Text style={[styles.mealLabel, { color: colors.textPrimary }]}>{meal.label}</Text>
-                    <Text style={[styles.mealTime, { color: colors.textSecondary }]}>{meal.time}</Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  onPress={() => openEditor(meal.key)}
-                  style={[styles.editChip, { backgroundColor: colors.surfaceElevated }]}
-                >
-                  <Text style={[styles.editText, { color: colors.primary }]}>Edit</Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={[styles.dishText, { color: colors.textPrimary }]}>{meal.dish}</Text>
-              <View style={{ marginTop: 10 }}>
-                <StatusBadge label="PUBLISHED TO TENANTS" variant="success" theme={colors} />
-              </View>
+      {buildingsQ.isLoading ? (
+        <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
+      ) : buildingsQ.isError ? (
+        <Text style={[styles.message, { color: colors.danger }]}>{apiErrorMessage(buildingsQ.error)}</Text>
+      ) : buildings.length === 0 ? (
+        <Text style={[styles.message, { color: colors.textSecondary }]}>No buildings added yet.</Text>
+      ) : (
+        <>
+          {buildings.length > 1 ? (
+            <View style={styles.dayStrip}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayScroll}>
+                {buildings.map((b) => {
+                  const active = b.id === buildingId;
+                  return (
+                    <TouchableOpacity
+                      key={b.id}
+                      onPress={() => setBuildingId(b.id)}
+                      style={[
+                        styles.dayPill,
+                        { backgroundColor: active ? colors.primary : colors.surface, borderColor: active ? colors.primary : colors.border },
+                      ]}
+                    >
+                      <Text style={[styles.dayText, { color: active ? '#0A0A0A' : colors.textPrimary }]}>{b.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </View>
-          </RevealCard>
-        ))}
-      </ScrollView>
+          ) : null}
 
-      {/* Edit Dish Modal */}
-      <Modal visible={Boolean(editingMeal)} transparent animationType="fade">
+          <View style={styles.dayStrip}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayScroll}>
+              {DAYS.map((day, idx) => {
+                const active = idx === dayIndex;
+                return (
+                  <TouchableOpacity
+                    key={day.key}
+                    onPress={() => setDayIndex(idx)}
+                    style={[
+                      styles.dayPill,
+                      { backgroundColor: active ? colors.primary : colors.surface, borderColor: active ? colors.primary : colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.dayText, { color: active ? '#0A0A0A' : colors.textPrimary }]}>{day.short}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={menuQ.isRefetching} onRefresh={() => menuQ.refetch()} tintColor={colors.primary} />}
+          >
+            {menuQ.isLoading ? (
+              <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
+            ) : menuQ.isError ? (
+              <Text style={[styles.message, { color: colors.danger }]}>{apiErrorMessage(menuQ.error)}</Text>
+            ) : (
+              MEALS.map((meal, idx) => {
+                const items = itemsFor(meal.type);
+                return (
+                  <RevealCard key={`${dayIndex}-${meal.type}`} delay={idx * 65}>
+                    <View style={[styles.mealCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      <View style={styles.mealTop}>
+                        <View style={styles.mealTitleRow}>
+                          <Text style={{ fontSize: 22 }}>{meal.emoji}</Text>
+                          <Text style={[styles.mealLabel, { color: colors.textPrimary }]}>{meal.label}</Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => openEditor(meal.type)}
+                          style={[styles.editChip, { backgroundColor: colors.surfaceElevated }]}
+                        >
+                          <Text style={[styles.editText, { color: colors.primary }]}>{items.length ? 'Edit' : 'Add'}</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      <Text style={[styles.dishText, { color: items.length ? colors.textPrimary : colors.textSecondary }]}>
+                        {items.length ? items.join(', ') : 'Not set'}
+                      </Text>
+                      {items.length ? (
+                        <View style={{ marginTop: 10 }}>
+                          <StatusBadge label="PUBLISHED TO TENANTS" variant="success" theme={colors} />
+                        </View>
+                      ) : null}
+                    </View>
+                  </RevealCard>
+                );
+              })
+            )}
+          </ScrollView>
+        </>
+      )}
+
+      <Modal visible={Boolean(editingMeal)} transparent animationType="fade" onRequestClose={() => setEditingMeal(null)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
-              Update {selectedDay} {editingMeal}
+              {DAYS[dayIndex].key} {editingLabel}
             </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Separate dishes with commas.</Text>
             <TextInput
               value={draftText}
               onChangeText={setDraftText}
@@ -173,8 +222,12 @@ export default function FoodMenuScreen({ navigation }) {
               >
                 <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={saveMeal} style={[styles.btn, { backgroundColor: colors.primary }]}>
-                <Text style={{ color: '#090D16', fontWeight: '800' }}>Save Menu</Text>
+              <TouchableOpacity
+                onPress={saveMeal}
+                disabled={saveMutation.isPending}
+                style={[styles.btn, { backgroundColor: colors.primary, opacity: saveMutation.isPending ? 0.6 : 1 }]}
+              >
+                <Text style={{ color: '#0A0A0A', fontWeight: '800' }}>{saveMutation.isPending ? 'Saving...' : 'Save Menu'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -203,6 +256,7 @@ const styles = StyleSheet.create({
   },
   backText: { fontSize: 16, fontWeight: '800' },
   headerTitle: { fontSize: 17, fontWeight: '800' },
+  message: { textAlign: 'center', marginTop: 24, fontSize: 13, paddingHorizontal: 24 },
   dayStrip: { paddingBottom: 12 },
   dayScroll: { paddingHorizontal: 16, gap: 8 },
   dayPill: {
@@ -222,7 +276,6 @@ const styles = StyleSheet.create({
   mealTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   mealTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   mealLabel: { fontSize: 15, fontWeight: '800' },
-  mealTime: { fontSize: 11, fontWeight: '600', marginTop: 1 },
   editChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
   editText: { fontSize: 12, fontWeight: '800' },
   dishText: { fontSize: 14, fontWeight: '600', marginTop: 12, lineHeight: 20 },
@@ -233,7 +286,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalBox: { borderRadius: 24, borderWidth: 1, padding: 20, gap: 12 },
-  modalTitle: { fontSize: 17, fontWeight: '800', textTransform: 'capitalize' },
+  modalTitle: { fontSize: 17, fontWeight: '800' },
   input: {
     minHeight: 80,
     borderRadius: 14,

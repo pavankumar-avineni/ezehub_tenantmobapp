@@ -68,13 +68,39 @@ export default function DetailCard({
   );
 }
 
+// Section heading used inside detail screens (e.g. Resident Profile).
+export function SectionTitle({ title, theme = LIGHT_THEME }) {
+  return <Text style={[styles.sectionTitle, { color: theme.info }]}>{title}</Text>;
+}
+
+// Label/value pair laid out two per row. Renders nothing when the backend sent no value.
+export function DetailField({ label, value, theme = LIGHT_THEME }) {
+  if (value === null || value === undefined || value === '') return null;
+  return (
+    <View style={styles.field}>
+      <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>{label}</Text>
+      <Text style={[styles.fieldValue, { color: theme.textPrimary }]}>{String(value)}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 12,
+  },
+  field: { width: '46%' },
+  fieldLabel: { fontSize: 11, marginBottom: 2 },
+  fieldValue: { fontSize: 14, fontWeight: '600' },
   card: {
     borderRadius: 22,
     borderWidth: 1,
     padding: 16,
     marginBottom: 12,
-    shadowColor: '#0F172A',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 8,

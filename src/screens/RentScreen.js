@@ -4,6 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { useTheme } from '../theme/ThemeContext';
+import BackHeader from '../components/BackHeader';
+import { goHome } from '../navigation/goBack';
 
 export default function RentScreen({ navigation }) {
   const queryClient = useQueryClient();
@@ -51,7 +53,7 @@ export default function RentScreen({ navigation }) {
     const isPaid = item.status === 'PAID';
 
     return (
-      <TouchableOpacity style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder }]} onPress={() => navigation.navigate('RentDetail', { id: item.id })} activeOpacity={0.7}>
+      <TouchableOpacity style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder }]} onPress={() => navigation.navigate('RentDetail', { id: item.id, charge: item })} activeOpacity={0.7}>
         <View style={styles.cardRow}>
           <View style={styles.residentInfo}>
             <View style={[styles.avatar, { backgroundColor: colors.avatarBg, borderColor: colors.avatarBorder }]}>
@@ -71,8 +73,8 @@ export default function RentScreen({ navigation }) {
           </View>
           {!isPaid && pendingAmount > 0 && (
             <View style={[styles.amountItem, styles.pendingItem]}>
-              <Text style={[styles.amountLabel, { color: '#dc2626' }]}>Pending</Text>
-              <Text style={[styles.amountValue, { color: '#dc2626', fontWeight: '700' }]}>₹{pendingAmount.toLocaleString('en-IN')}</Text>
+              <Text style={[styles.amountLabel, { color: colors.danger }]}>Pending</Text>
+              <Text style={[styles.amountValue, { color: colors.danger, fontWeight: '700' }]}>₹{pendingAmount.toLocaleString('en-IN')}</Text>
             </View>
           )}
         </View>
@@ -82,6 +84,7 @@ export default function RentScreen({ navigation }) {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <BackHeader title="💳 Rent & Payments" onBack={() => goHome(navigation)} />
       {outstanding && (
         <View style={styles.summaryRow}>
           <View style={[styles.summaryCard, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder }]}>
@@ -98,7 +101,7 @@ export default function RentScreen({ navigation }) {
       )}
 
       <TouchableOpacity style={[styles.generateBtn, { backgroundColor: colors.primary }]} onPress={() => generateMutation.mutate()} disabled={generateMutation.isPending}>
-        <Ionicons name="add-circle-outline" size={18} color="#fff" />
+        <Ionicons name="add-circle-outline" size={18} color="#0A0A0A" />
         <Text style={styles.generateText}>{generateMutation.isPending ? 'Generating...' : `Generate ${now.toLocaleString('en-IN', { month: 'long' })} Rent`}</Text>
       </TouchableOpacity>
 
@@ -120,7 +123,7 @@ const styles = StyleSheet.create({
   summaryLabel: { fontSize: 11, textTransform: 'uppercase', marginTop: 6 },
   summaryValue: { fontSize: 18, fontWeight: '700', marginTop: 4 },
   generateBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 16, borderRadius: 12, padding: 14, marginBottom: 12 },
-  generateText: { color: '#fff', fontSize: 14, fontWeight: '600' },
+  generateText: { color: '#0A0A0A', fontSize: 14, fontWeight: '600' },
   proofsBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, borderRadius: 12, padding: 14, marginBottom: 12, borderWidth: 1 },
   proofsBtnText: { fontSize: 14, fontWeight: '600', flex: 1 },
   card: { borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1 },
@@ -134,6 +137,6 @@ const styles = StyleSheet.create({
   amountItem: { flex: 1 },
   amountLabel: { fontSize: 10, textTransform: 'uppercase' },
   amountValue: { fontSize: 14, fontWeight: '600', marginTop: 2 },
-  pendingItem: { backgroundColor: '#dc262610', borderRadius: 8, padding: 6 },
+  pendingItem: { backgroundColor: 'rgba(192, 57, 43, 0.08)', borderRadius: 8, padding: 6 },
   empty: { textAlign: 'center', marginTop: 40, fontSize: 14 },
 });

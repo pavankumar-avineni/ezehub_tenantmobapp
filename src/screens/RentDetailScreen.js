@@ -1,50 +1,79 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, RefreshControl } from 'react-native';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
+import { goBackSafe } from '../navigation/goBack';
 import { StatusBadge } from '../components/StatusBadge';
 import { useTheme } from '../theme/ThemeContext';
+import { formatDate, formatINR } from '../utils/format';
+
+// Line items on a RentCharge, in the backend's field names.
+const CHARGE_LINES = [
+  { key: 'rentAmount', label: 'Base Rent' },
+  { key: 'electricity', label: 'Electricity' },
+  { key: 'water', label: 'Water' },
+  { key: 'wifi', label: 'Wi-Fi' },
+  { key: 'laundry', label: 'Laundry' },
+  { key: 'food', label: 'Food' },
+  { key: 'parking', label: 'Parking' },
+  { key: 'maintenance', label: 'Maintenance' },
+  { key: 'lateFee', label: 'Late Fee' },
+];
 
 export default function RentDetailScreen({ route, navigation }) {
-  const { id } = route.params;
+  const { id, charge: initialCharge } = route.params;
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [cashAmount, setCashAmount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
 
-  // Fetch rent charge details
+  // The backend has no single-charge GET, so the charge is re-read from the filtered list.
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['rent-detail', id],
     queryFn: async () => {
-      console.log(`💰 Fetching rent detail for ID: ${id}`);
-      const result = (await api.get(`/tenant/rent/charges/${id}`)).data.data;
-      console.log(`💰 Rent detail loaded:`, JSON.stringify(result, null, 2));
-      return result;
+      const params = { limit: 100 };
+      if (initialCharge?.residentId) params.residentId = initialCharge.residentId;
+      if (initialCharge?.month) params.month = initialCharge.month;
+      if (initialCharge?.year) params.year = initialCharge.year;
+      const list = (await api.get('/tenant/rent/charges', { params })).data.data || [];
+      return list.find((c) => c.id === id) || null;
     },
-    
+    initialData: initialCharge,
   });
 
-  // Mark as paid mutation
-  const markPaidMutation = useMutation({
-    mutationFn: async (payload) => {
-      console.log(`💳 Marking rent ${id} as PAID, payload:`, JSON.stringify(payload, null, 2));
-      const response = await api.patch(`/tenant/rent/charges/${id}/pay`, payload);
-      return response.data;
+  const residentId = data?.residentId;
+
+  const { data: payments } = useQuery({
+    queryKey: ['rent-detail-payments', id],
+    queryFn: async () => {
+      const list = (await api.get('/tenant/payments', { params: { residentId, limit: 100 } })).data.data || [];
+      return list.filter((p) => p.rentChargeId === id);
     },
-    onSuccess: (result) => {
-      console.log(`✅ Rent marked as paid:`, JSON.stringify(result, null, 2));
+    enabled: !!residentId,
+  });
+
+  const { data: resident } = useQuery({
+    queryKey: ['resident', residentId],
+    queryFn: async () => (await api.get(`/tenant/residents/${residentId}`)).data.data,
+    enabled: !!residentId,
+  });
+
+  const markPaidMutation = useMutation({
+    mutationFn: async (payload) => (await api.post('/tenant/payments', payload)).data,
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['rent-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['rent-detail-payments', id] });
       queryClient.invalidateQueries({ queryKey: ['rent-charges'] });
       queryClient.invalidateQueries({ queryKey: ['rent-outstanding'] });
       queryClient.invalidateQueries({ queryKey: ['tenant-dashboard'] });
-      Alert.alert('Success', 'Rent marked as paid!', [
-        { text: 'OK', onPress: () => navigation.goBack() },
+      Alert.alert('Success', 'Payment recorded.', [
+        { text: 'OK', onPress: () => goBackSafe(navigation) },
       ]);
     },
     onError: (error) => {
-      console.log(`❌ Mark paid failed:`, JSON.stringify(error.response?.data || error.message, null, 2));
-      Alert.alert('Error', error.response?.data?.message || 'Failed to update rent status');
+      Alert.alert('Error', error.response?.data?.message || 'Failed to record payment');
     },
   });
 
@@ -68,10 +97,12 @@ export default function RentDetailScreen({ route, navigation }) {
           text: 'Confirm',
           onPress: () => {
             const payload = {
+              residentId: data.residentId,
+              rentChargeId: data.id,
               amount: enteredAmount,
-              paymentMethod: 'CASH',
-              note: paymentNote.trim() || undefined,
+              method: 'CASH',
             };
+            if (paymentNote.trim()) payload.notes = paymentNote.trim();
             markPaidMutation.mutate(payload);
           },
         },
@@ -82,7 +113,7 @@ export default function RentDetailScreen({ route, navigation }) {
   if (isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#2563eb" />
+        <ActivityIndicator size="large" color={colors.primary} />
         <Text style={styles.loadingText}>Loading...</Text>
       </View>
     );
@@ -106,7 +137,7 @@ export default function RentDetailScreen({ route, navigation }) {
     <ScrollView
       style={styles.container}
       contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
-      refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor="#2563eb" />}
+      refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={colors.primary} />}
     >
       {/* Resident Info Header */}
       <View style={styles.header}>
@@ -125,7 +156,7 @@ export default function RentDetailScreen({ route, navigation }) {
       {/* Rent Period */}
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
-          <Ionicons name="calendar-outline" size={16} color="#2563eb" />
+          <Ionicons name="calendar-outline" size={16} color={colors.primary} />
           <Text style={styles.sectionTitle}>Rent Period</Text>
         </View>
         <View style={styles.infoRow}>
@@ -135,7 +166,7 @@ export default function RentDetailScreen({ route, navigation }) {
         {data.dueDate && (
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Due Date</Text>
-            <Text style={[styles.infoValue, isOverdue && { color: '#dc2626' }]}>
+            <Text style={[styles.infoValue, isOverdue && { color: colors.danger }]}>
               {new Date(data.dueDate).toLocaleDateString('en-IN')}
             </Text>
           </View>
@@ -145,55 +176,37 @@ export default function RentDetailScreen({ route, navigation }) {
       {/* Amount Breakdown */}
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
-          <Ionicons name="wallet-outline" size={16} color="#2563eb" />
+          <Ionicons name="wallet-outline" size={16} color={colors.primary} />
           <Text style={styles.sectionTitle}>Amount Details</Text>
         </View>
 
-        {data.rentAmount != null && (
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Base Rent</Text>
-            <Text style={styles.infoValue}>₹{Number(data.rentAmount || 0).toLocaleString('en-IN')}</Text>
+        {CHARGE_LINES.filter((line) => Number(data[line.key]) > 0).map((line) => (
+          <View key={line.key} style={styles.infoRow}>
+            <Text style={styles.infoLabel}>{line.label}</Text>
+            <Text style={styles.infoValue}>{formatINR(data[line.key])}</Text>
           </View>
-        )}
-        {data.electricityCharge > 0 && (
+        ))}
+        {Number(data.discount) > 0 && (
           <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Electricity</Text>
-            <Text style={styles.infoValue}>₹{Number(data.electricityCharge).toLocaleString('en-IN')}</Text>
-          </View>
-        )}
-        {data.waterCharge > 0 && (
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Water</Text>
-            <Text style={styles.infoValue}>₹{Number(data.waterCharge).toLocaleString('en-IN')}</Text>
-          </View>
-        )}
-        {data.maintenanceCharge > 0 && (
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Maintenance</Text>
-            <Text style={styles.infoValue}>₹{Number(data.maintenanceCharge).toLocaleString('en-IN')}</Text>
-          </View>
-        )}
-        {data.otherCharges > 0 && (
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Other Charges</Text>
-            <Text style={styles.infoValue}>₹{Number(data.otherCharges).toLocaleString('en-IN')}</Text>
+            <Text style={styles.infoLabel}>Discount</Text>
+            <Text style={[styles.infoValue, { color: colors.success }]}>-{formatINR(data.discount)}</Text>
           </View>
         )}
 
         <View style={styles.divider} />
 
         <View style={styles.infoRow}>
-          <Text style={[styles.infoLabel, { fontWeight: '700', color: '#1e293b' }]}>Total Amount</Text>
+          <Text style={[styles.infoLabel, { fontWeight: '700', color: colors.textPrimary }]}>Total Amount</Text>
           <Text style={[styles.infoValue, { fontWeight: '700', fontSize: 16 }]}>₹{totalAmount.toLocaleString('en-IN')}</Text>
         </View>
         <View style={styles.infoRow}>
-          <Text style={[styles.infoLabel, { color: '#059669' }]}>Paid</Text>
-          <Text style={[styles.infoValue, { color: '#059669' }]}>₹{paidAmount.toLocaleString('en-IN')}</Text>
+          <Text style={[styles.infoLabel, { color: colors.success }]}>Paid</Text>
+          <Text style={[styles.infoValue, { color: colors.success }]}>₹{paidAmount.toLocaleString('en-IN')}</Text>
         </View>
 
         {pendingAmount > 0 && (
           <View style={[styles.pendingBox]}>
-            <Ionicons name="alert-circle" size={18} color="#dc2626" />
+            <Ionicons name="alert-circle" size={18} color={colors.danger} />
             <Text style={styles.pendingLabel}>Pending</Text>
             <Text style={styles.pendingAmount}>₹{pendingAmount.toLocaleString('en-IN')}</Text>
           </View>
@@ -201,43 +214,46 @@ export default function RentDetailScreen({ route, navigation }) {
 
         {isPaid && (
           <View style={styles.paidBox}>
-            <Ionicons name="checkmark-circle" size={18} color="#059669" />
+            <Ionicons name="checkmark-circle" size={18} color={colors.success} />
             <Text style={styles.paidText}>Fully Paid</Text>
           </View>
         )}
       </View>
 
       {/* Payment History */}
-      {data.payments?.length > 0 && (
+      {payments?.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <Ionicons name="receipt-outline" size={16} color="#2563eb" />
+            <Ionicons name="receipt-outline" size={16} color={colors.primary} />
             <Text style={styles.sectionTitle}>Payment History</Text>
           </View>
-          {data.payments.map((payment, idx) => (
-            <View key={payment.id || idx} style={styles.paymentRow}>
+          {payments.map((payment) => (
+            <View key={payment.id} style={styles.paymentRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.paymentMethod}>{payment.paymentMethod?.replace(/_/g, ' ') || 'N/A'}</Text>
-                <Text style={styles.paymentDate}>
-                  {payment.paidAt ? new Date(payment.paidAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}
+                <Text style={styles.paymentMethod}>
+                  {payment.method?.replace(/_/g, ' ')} • {payment.status}
                 </Text>
-                {payment.note && <Text style={styles.paymentNote}>{payment.note}</Text>}
+                <Text style={styles.paymentDate}>{formatDate(payment.paidAt || payment.createdAt)}</Text>
+                {payment.receiptNumber ? <Text style={styles.paymentNote}>Receipt {payment.receiptNumber}</Text> : null}
+                {payment.notes ? <Text style={styles.paymentNote}>{payment.notes}</Text> : null}
               </View>
-              <Text style={styles.paymentAmount}>₹{Number(payment.amount || 0).toLocaleString('en-IN')}</Text>
+              <Text style={styles.paymentAmount}>{formatINR(payment.amount)}</Text>
             </View>
           ))}
         </View>
       )}
 
-      {/* Location Info */}
-      {data.resident?.bed && (
+      {resident?.bed && (
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <Ionicons name="bed-outline" size={16} color="#2563eb" />
+            <Ionicons name="bed-outline" size={16} color={colors.primary} />
             <Text style={styles.sectionTitle}>Location</Text>
           </View>
           <Text style={styles.locationText}>
-            {data.resident.bed.room?.floor?.building?.name} → {data.resident.bed.room?.floor?.name} → {data.resident.bed.room?.name} ({data.resident.bed.label})
+            {[resident.bed.room?.floor?.building?.name, resident.bed.room?.floor?.name, resident.bed.room?.name]
+              .filter(Boolean)
+              .join(' → ')}{' '}
+            ({resident.bed.label})
           </Text>
         </View>
       )}
@@ -246,8 +262,8 @@ export default function RentDetailScreen({ route, navigation }) {
       {!isPaid && (
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <Ionicons name="cash-outline" size={16} color="#059669" />
-            <Text style={[styles.sectionTitle, { color: '#059669' }]}>Record Cash Payment</Text>
+            <Ionicons name="cash-outline" size={16} color={colors.success} />
+            <Text style={[styles.sectionTitle, { color: colors.success }]}>Record Cash Payment</Text>
           </View>
 
           <Text style={styles.inputLabel}>Amount (₹)</Text>
@@ -256,7 +272,7 @@ export default function RentDetailScreen({ route, navigation }) {
             value={cashAmount}
             onChangeText={setCashAmount}
             placeholder={`${pendingAmount.toLocaleString('en-IN')} (full pending amount)`}
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor={colors.textMuted}
             keyboardType="numeric"
           />
 
@@ -266,7 +282,7 @@ export default function RentDetailScreen({ route, navigation }) {
             value={paymentNote}
             onChangeText={setPaymentNote}
             placeholder="e.g. Cash collected by manager"
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor={colors.textMuted}
             multiline
           />
 
@@ -294,49 +310,49 @@ export default function RentDetailScreen({ route, navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f0f9ff' },
+const createStyles = (c) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: c.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { color: '#64748b', marginTop: 8 },
-  emptyText: { color: '#64748b', fontSize: 14 },
+  loadingText: { color: c.textSecondary, marginTop: 8 },
+  emptyText: { color: c.textSecondary, fontSize: 14 },
 
   header: { alignItems: 'center', paddingVertical: 20 },
-  avatar: { width: 56, height: 56, borderRadius: 18, backgroundColor: '#2563eb', justifyContent: 'center', alignItems: 'center', marginBottom: 10, shadowColor: '#2563eb', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 6 },
-  avatarText: { color: '#fff', fontSize: 20, fontWeight: '700' },
-  residentName: { fontSize: 18, fontWeight: '700', color: '#1e293b', marginBottom: 2 },
-  residentPhone: { fontSize: 13, color: '#64748b', marginBottom: 8 },
+  avatar: { width: 56, height: 56, borderRadius: 18, backgroundColor: c.primary, justifyContent: 'center', alignItems: 'center', marginBottom: 10, shadowColor: c.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 6 },
+  avatarText: { color: '#0A0A0A', fontSize: 20, fontWeight: '700' },
+  residentName: { fontSize: 18, fontWeight: '700', color: c.textPrimary, marginBottom: 2 },
+  residentPhone: { fontSize: 13, color: c.textSecondary, marginBottom: 8 },
 
-  section: { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginBottom: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1 },
+  section: { backgroundColor: c.surface, borderRadius: 14, padding: 16, marginBottom: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 1 },
   sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  sectionTitle: { fontSize: 12, fontWeight: '700', color: '#2563eb', textTransform: 'uppercase', letterSpacing: 0.5 },
+  sectionTitle: { fontSize: 12, fontWeight: '700', color: c.primary, textTransform: 'uppercase', letterSpacing: 0.5 },
 
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
-  infoLabel: { fontSize: 13, color: '#64748b' },
-  infoValue: { fontSize: 14, fontWeight: '600', color: '#1e293b' },
+  infoLabel: { fontSize: 13, color: c.textSecondary },
+  infoValue: { fontSize: 14, fontWeight: '600', color: c.textPrimary },
 
-  divider: { height: 1, backgroundColor: '#e2e8f0', marginVertical: 10 },
+  divider: { height: 1, backgroundColor: c.border, marginVertical: 10 },
 
-  pendingBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fef2f2', borderRadius: 10, padding: 12, marginTop: 10 },
-  pendingLabel: { fontSize: 13, color: '#dc2626', fontWeight: '600', flex: 1 },
-  pendingAmount: { fontSize: 16, fontWeight: '700', color: '#dc2626' },
+  pendingBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.dangerSoft, borderRadius: 10, padding: 12, marginTop: 10 },
+  pendingLabel: { fontSize: 13, color: c.danger, fontWeight: '600', flex: 1 },
+  pendingAmount: { fontSize: 16, fontWeight: '700', color: c.danger },
 
-  paidBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#ecfdf5', borderRadius: 10, padding: 12, marginTop: 10 },
-  paidText: { fontSize: 14, color: '#059669', fontWeight: '600' },
+  paidBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.successSoft, borderRadius: 10, padding: 12, marginTop: 10 },
+  paidText: { fontSize: 14, color: c.success, fontWeight: '600' },
 
-  paymentRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  paymentMethod: { fontSize: 13, fontWeight: '600', color: '#1e293b' },
-  paymentDate: { fontSize: 11, color: '#64748b', marginTop: 2 },
-  paymentNote: { fontSize: 11, color: '#94a3b8', marginTop: 2, fontStyle: 'italic' },
-  paymentAmount: { fontSize: 14, fontWeight: '600', color: '#059669' },
+  paymentRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: c.divider },
+  paymentMethod: { fontSize: 13, fontWeight: '600', color: c.textPrimary },
+  paymentDate: { fontSize: 11, color: c.textSecondary, marginTop: 2 },
+  paymentNote: { fontSize: 11, color: c.textMuted, marginTop: 2, fontStyle: 'italic' },
+  paymentAmount: { fontSize: 14, fontWeight: '600', color: c.success },
 
-  locationText: { fontSize: 13, color: '#475569' },
+  locationText: { fontSize: 13, color: c.textSecondary },
 
-  inputLabel: { fontSize: 12, color: '#475569', fontWeight: '600', marginBottom: 6, marginTop: 8 },
-  input: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: '#1e293b', backgroundColor: '#f8fafc' },
+  inputLabel: { fontSize: 12, color: c.textSecondary, fontWeight: '600', marginBottom: 6, marginTop: 8 },
+  input: { borderWidth: 1, borderColor: c.border, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: c.textPrimary, backgroundColor: c.inputBg },
   multilineInput: { minHeight: 60, textAlignVertical: 'top' },
 
-  payButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#059669', borderRadius: 12, padding: 16, marginTop: 16, shadowColor: '#059669', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
+  payButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: c.success, borderRadius: 12, padding: 16, marginTop: 16, shadowColor: c.success, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
   payButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 
-  autoPayNote: { fontSize: 11, color: '#64748b', textAlign: 'center', marginTop: 12, lineHeight: 16 },
+  autoPayNote: { fontSize: 11, color: c.textSecondary, textAlign: 'center', marginTop: 12, lineHeight: 16 },
 });

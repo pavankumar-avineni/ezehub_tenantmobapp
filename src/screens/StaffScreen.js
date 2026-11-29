@@ -26,7 +26,7 @@ export default function StaffScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.name, { color: colors.text }]}>{item.firstName} {item.lastName}</Text>
-              <Text style={[styles.detail, { color: colors.textSecondary }]}>{item.designation || 'Staff'} • {item.department}</Text>
+              <Text style={[styles.detail, { color: colors.textSecondary }]}>{[item.designation, item.department, item.building?.name].filter(Boolean).join(' • ')}</Text>
             </View>
             <StatusBadge status={item.status} />
           </View>

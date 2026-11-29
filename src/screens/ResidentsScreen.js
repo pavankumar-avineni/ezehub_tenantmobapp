@@ -5,6 +5,8 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 import { StatusBadge } from '../components/StatusBadge';
 import { useTheme } from '../theme/ThemeContext';
+import BackHeader from '../components/BackHeader';
+import { goHome } from '../navigation/goBack';
 
 export default function ResidentsScreen({ navigation }) {
   const [search, setSearch] = useState('');
@@ -42,6 +44,20 @@ export default function ResidentsScreen({ navigation }) {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <BackHeader
+        title="👥 Residents"
+        onBack={() => goHome(navigation)}
+        right={
+          <TouchableOpacity
+            onPress={() => navigation.navigate('AddResident')}
+            accessibilityRole="button"
+            accessibilityLabel="Add resident"
+            style={[styles.addBtn, { backgroundColor: colors.primary }]}
+          >
+            <Text style={styles.addBtnText}>+ Add</Text>
+          </TouchableOpacity>
+        }
+      />
       <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.inputBorder }]}>
         <Ionicons name="search-outline" size={18} color={colors.textMuted} />
         <TextInput style={[styles.searchInput, { color: colors.text }]} placeholder="Search residents..." value={search} onChangeText={setSearch} placeholderTextColor={colors.textMuted} />
@@ -54,9 +70,6 @@ export default function ResidentsScreen({ navigation }) {
         contentContainerStyle={{ padding: 16 }}
         ListEmptyComponent={!isLoading && <Text style={[styles.empty, { color: colors.textMuted }]}>No residents found</Text>}
       />
-      <TouchableOpacity style={[styles.fab, { backgroundColor: colors.primary }]} onPress={() => navigation.navigate('AddResident')}>
-        <Ionicons name="add" size={28} color="#fff" />
-      </TouchableOpacity>
     </View>
   );
 }
@@ -74,5 +87,6 @@ const styles = StyleSheet.create({
   phone: { fontSize: 12, marginTop: 2 },
   location: { fontSize: 12, marginTop: 8, fontWeight: '500' },
   empty: { textAlign: 'center', marginTop: 40, fontSize: 14 },
-  fab: { position: 'absolute', bottom: 20, right: 20, width: 56, height: 56, borderRadius: 28, justifyContent: 'center', alignItems: 'center', elevation: 6 },
+  addBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+  addBtnText: { color: '#0A0A0A', fontSize: 12, fontWeight: '800' },
 });
